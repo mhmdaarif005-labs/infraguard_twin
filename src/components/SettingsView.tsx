@@ -756,41 +756,47 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
           <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4">
             <h2 className="text-base font-display font-semibold text-slate-900 dark:text-slate-100">
-              3-Gmail Live Recipients, Escalation, Telegram & WhatsApp
-            </h2>
+                          3 Gmail Handlers — Critical Alarms, Escalation, Telegram & WhatsApp
+                        </h2>
 
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-              {[0, 1, 2].map((idx) => (
-                <div key={idx}>
-                  <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">
-                    Live CRITICAL Gmail #{idx + 1}
-                  </label>
-                  <input
-                    type="email"
-                    value={form.gmail_recipients[idx]}
-                    onChange={(e) => {
-                      const next: [string, string, string] = [...form.gmail_recipients] as [string, string, string];
-                      next[idx] = e.target.value;
-                      setForm((f) => ({ ...f, gmail_recipients: next }));
-                    }}
-                    className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-xs font-mono text-slate-900 dark:text-slate-100"
-                  />
-                </div>
-              ))}
-            </div>
+                        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                          {[0, 1, 2].map((idx) => (
+                            <div key={idx}>
+                              <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">
+                                Critical / Escalation Handler #{idx + 1}
+                              </label>
+                              <input
+                                type="email"
+                                value={form.gmail_recipients[idx]}
+                                onChange={(e) => {
+                                  const next: [string, string, string] = [...form.gmail_recipients] as [string, string, string];
+                                  next[idx] = e.target.value;
+                                  setForm((f) => ({ ...f, gmail_recipients: next }));
+                                }}
+                                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-xs font-mono text-slate-900 dark:text-slate-100"
+                              />
+                            </div>
+                          ))}
+                        </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-              <div>
-                <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">
-                  Escalation Profile Gmail
-                </label>
-                <input
-                  type="email"
-                  value={form.escalation_gmail}
-                  onChange={(e) => setForm((f) => ({ ...f, escalation_gmail: e.target.value }))}
-                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-xs font-mono"
-                />
-              </div>
+                        <p className="text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
+                          Each CRITICAL alarm is assigned to one handler by alert ID, so the total load is split across all three.
+                          SLA escalations follow the same assigned handler. Every handler can acknowledge from the one-click
+                          signed link in the email.
+                        </p>
+
+                        <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+                          <div>
+                            <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">
+                              Escalation Fallback Gmail
+                            </label>
+                            <input
+                              type="email"
+                              value={form.escalation_gmail}
+                              onChange={(e) => setForm((f) => ({ ...f, escalation_gmail: e.target.value }))}
+                              className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-xs font-mono"
+                            />
+                          </div>
               <div>
                 <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">
                   Duplicate / Test Gmail

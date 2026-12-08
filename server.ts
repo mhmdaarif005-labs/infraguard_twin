@@ -727,6 +727,8 @@ async function buildExpressApp(): Promise<express.Express> {
           useAi: false,
           gmailAccessToken,
           reqOrigin,
+          // The handler below sends the one explicit test email to the chosen recipient.
+          skipNotificationDispatch: true,
         });
         targetAlert = pipelineRes.alerts[0] || listAlerts({ source_mode: 'ALL' })[0] || null;
         if (!targetAlert) {

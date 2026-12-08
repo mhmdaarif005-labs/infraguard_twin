@@ -69,6 +69,24 @@ export function isValidEmailAddress(email: string): boolean {
   return cleaned.length > 3 && cleaned.length <= 120 && /^[^\s@<>()[\]\\,;:"']+@[^\s@<>()[\]\\,;:"']+\.[^\s@]{2,}$/.test(cleaned);
 }
 
+/**
+ * Deterministic handler assignment for CRITICAL alarms and escalations.
+ * FNV-1a keeps the same alert on the same mailbox across restarts, so the
+ * handler who owns the alert also owns its escalation and ack link.
+ */
+export function selectAssignedRecipient(alertId: string, recipients: string[]): string | null {
+  const list = recipients.map((r) => r.trim()).filter(Boolean);
+  if (list.length === 0) return null;
+  if (list.length === 1) return list[0];
+
+  let hash = 2166136261 >>> 0;
+  for (let i = 0; i < alertId.length; i++) {
+    hash ^= alertId.charCodeAt(i);
+    hash = Math.imul(hash, 16777619) >>> 0;
+  }
+  return list[hash % list.length];
+}
+
 const sseClients = new Set<(event: string, data: unknown) => void>();
 
 export function registerSseClient(listener: (event: string, data: unknown) => void) {
@@ -382,7 +400,11 @@ Provide concise civil/structural engineering root cause, 3 contributing factors,
   }
 }
 
-export function formatCriticalAlarmCard(alert: AlertRecord, ackUrl: string): {
+export function formatCriticalAlarmCard(
+  alert: AlertRecord,
+  ackUrl: string,
+  assignedRecipient?: string
+): {
   subject: string;
   text: string;
   html: string;
@@ -399,7 +421,8 @@ export function formatCriticalAlarmCard(alert: AlertRecord, ackUrl: string): {
     `CRITICAL ALARM — INFRAGUARD BRIDGE DIGITAL TWIN`,
     `================================================`,
     `Alert ID      : ${alert.alert_id}`,
-    `Bridge        : ${bridge?.name || alert.bridge_id} (${alert.bridge_id})`,
+        `Assigned handler: ${assignedRecipient || 'Primary'}`,
+        `Bridge        : ${bridge?.name || alert.bridge_id} (${alert.bridge_id})`,
     `Zone / Sensor : ${alert.zone_id} / ${alert.sensor_id}`,
     `Severity      : ${alert.severity} (Health: ${alert.health_score}/100)`,
     `Source Mode   : ${sourceBanner}`,
@@ -430,6 +453,7 @@ export function formatCriticalAlarmCard(alert: AlertRecord, ackUrl: string): {
   <div style="padding: 20px 24px;">
     <table style="width: 100%; border-collapse: collapse; font-size: 14px; margin-bottom: 16px;">
       <tr><td style="padding: 6px 0; color: #64748b; width: 140px;">Alert ID</td><td style="padding: 6px 0; font-weight: 600;">${escapeHtml(alert.alert_id)}</td></tr>
+      <tr><td style="padding: 6px 0; color: #64748b;">Assigned handler</td><td style="padding: 6px 0;">${assignedRecipient ? escapeHtml(assignedRecipient) : 'Primary'}</td></tr>
       <tr><td style="padding: 6px 0; color: #64748b;">Bridge / Zone</td><td style="padding: 6px 0;">${escapeHtml(bridgeName)} · ${escapeHtml(alert.zone_id)} (${escapeHtml(alert.sensor_id)})</td></tr>
       <tr><td style="padding: 6px 0; color: #64748b;">Measured vs Limit</td><td style="padding: 6px 0; font-weight: 600; color: #dc2626;">${escapeHtml(alert.value_display)} (Limit ${escapeHtml(alert.threshold_display)})</td></tr>
       <tr><td style="padding: 6px 0; color: #64748b;">Health Score</td><td style="padding: 6px 0;">${escapeHtml(alert.health_score)}/100 · Occurrences: ${escapeHtml(alert.occurrence_count)}</td></tr>
@@ -604,21 +628,22 @@ export async function dispatchAlertNotifications(
     options?.profileOverride ?? (options?.forceLive || isLiveHardware ? 'LIVE' : 'DUPLICATE_TEST');
 
   const ackUrl = buildAckUrl(alert.alert_id, options?.reqOrigin);
-  const card = formatCriticalAlarmCard(alert, ackUrl);
-  const logs: NotificationLogRecord[] = [];
-  const nowIso = new Date().toISOString();
+    const manualRecipient = options?.recipientOverride?.trim();
+    const assignedRecipient = manualRecipient || selectAssignedRecipient(alert.alert_id, settings.gmail_recipients);
+    const effectiveTargets = assignedRecipient
+      ? [assignedRecipient]
+      : [settings.duplicate_test_gmail].filter(Boolean);
+    const card = formatCriticalAlarmCard(alert, ackUrl, assignedRecipient || undefined);
+    const logs: NotificationLogRecord[] = [];
+    const nowIso = new Date().toISOString();
 
   // Routing Rules:
   // 1. LIVE CRITICAL (or explicit forceLive manual dispatch) -> configured Gmail recipients + Telegram + WhatsApp
   // 2. ESCALATION -> escalation_gmail + Telegram + WhatsApp
   // 3. DUPLICATE_TEST (SIMULATION/DEMO auto runs) -> duplicate_test_gmail (isolated)
   if (profileMode === 'LIVE' && (alert.severity === 'CRITICAL' || options?.forceLive)) {
-    const emailTargets = options?.recipientOverride?.trim()
-      ? [options.recipientOverride.trim()]
-      : settings.gmail_recipients.filter((e) => e.trim().length > 0);
-    const effectiveTargets = emailTargets.length > 0 ? emailTargets : [settings.duplicate_test_gmail].filter(Boolean);
-    for (const recipient of effectiveTargets) {
-      const deliveryId = `DLV-${Date.now()}-${Math.floor(Math.random() * 10000)}`;
+      for (const recipient of effectiveTargets) {
+        const deliveryId = `DLV-${Date.now()}-${Math.floor(Math.random() * 10000)}`;
       if ((settings.dry_run && !options?.forceLive) || !options?.gmailAccessToken) {
         const log = insertNotificationLog({
           delivery_id: deliveryId,
@@ -704,7 +729,12 @@ export async function dispatchAlertNotifications(
     const routingSummary = `\nBridge Traffic Rule: ${routing.mode} (${routing.reason}) — ${routing.gantry_headline}`;
     const escText = `${card.text}\n${routingSummary}`;
     const escHtml = `${card.html}<div style="max-width:640px;margin:12px auto 0;padding:12px 18px;border-radius:8px;background:#fef2f2;border:1px solid #fecaca;font-family:sans-serif;font-size:13px;color:#991b1b;"><strong>Active Bridge Gantry Rule:</strong> ${escapeHtml(routing.gantry_headline)} — ${escapeHtml(routing.reason)}</div>`;
-    const escRecipient = options?.recipientOverride?.trim() || settings.escalation_gmail || settings.gmail_recipients[0] || '';
+    const escRecipient =
+      options?.recipientOverride?.trim() ||
+      assignedRecipient ||
+      settings.escalation_gmail ||
+      settings.gmail_recipients[0] ||
+      '';
     if ((!settings.dry_run || options?.forceLive) && options?.gmailAccessToken && escRecipient) {
       const res = await sendGmailViaApi(options.gmailAccessToken, escRecipient, escSubject, escHtml, escText);
       logs.push(
@@ -1082,10 +1112,16 @@ export async function dispatchBatchedDigest(options: {
   const logs: NotificationLogRecord[] = [];
   const nowIso = new Date().toISOString();
 
-  const targets =
-    profileMode === 'LIVE'
-      ? settings.gmail_recipients.filter((r) => r.trim().length > 0)
-      : [settings.duplicate_test_gmail];
+  const digestRecipient = selectAssignedRecipient(
+      `digest:${digest.digestId}`,
+      settings.gmail_recipients
+    );
+    const targets =
+      profileMode === 'LIVE'
+        ? digestRecipient
+          ? [digestRecipient]
+          : [settings.duplicate_test_gmail].filter(Boolean)
+        : [settings.duplicate_test_gmail];
 
   for (const recipient of targets) {
     const deliveryId = `DLV-${Date.now()}-${Math.floor(Math.random() * 10000)}`;
@@ -1148,9 +1184,10 @@ export interface IngestInput {
   AZ?: number;
   ALARM?: string;
   useAi?: boolean;
-  gmailAccessToken?: string | null;
-  reqOrigin?: string;
-}
+    gmailAccessToken?: string | null;
+    reqOrigin?: string;
+    skipNotificationDispatch?: boolean;
+  }
 
 export async function runIngestionPipeline(input: IngestInput): Promise<{
   readings: TelemetryReading[];
@@ -1346,25 +1383,13 @@ export async function runIngestionPipeline(input: IngestInput): Promise<{
 
     producedAlerts.push(alertRecord);
 
-    const logs = await dispatchAlertNotifications(alertRecord, {
-      gmailAccessToken: input.gmailAccessToken,
-      reqOrigin: input.reqOrigin,
-    });
-    producedNotifications.push(...logs);
-
-    // Auto-escalate CRITICAL alerts to Managing Team / Chief Structural Engineer background channel
-    if (b.severity === 'CRITICAL') {
-      markAlertEscalated(alertRecord.alert_id, nowIso);
-      alertRecord.status = 'ESCALATED';
-      alertRecord.escalated_at = nowIso;
-      const escLogs = await dispatchAlertNotifications(alertRecord, {
-        profileOverride: 'ESCALATION',
-        forceLive: Boolean(input.gmailAccessToken && !settings.dry_run),
-        gmailAccessToken: input.gmailAccessToken,
-        reqOrigin: input.reqOrigin,
-      });
-      producedNotifications.push(...escLogs);
-    }
+    const logs = input.skipNotificationDispatch
+          ? []
+          : await dispatchAlertNotifications(alertRecord, {
+              gmailAccessToken: input.gmailAccessToken,
+              reqOrigin: input.reqOrigin,
+            });
+        producedNotifications.push(...logs);
 
     stages.push({
       stage: '5. Persist & Deliver',
@@ -1373,7 +1398,7 @@ export async function runIngestionPipeline(input: IngestInput): Promise<{
         : producedNotifications.some((l) => l.status === 'QUEUED')
         ? 'QUEUED'
         : 'DRY_RUN',
-      detail: `Created ${alertRecord.alert_id} · Dispatched ${logs.length} notifications${b.severity === 'CRITICAL' ? ' + Auto-Escalated Critical Alert' : ''}`,
+      detail: `Created ${alertRecord.alert_id} · Dispatched ${logs.length} notifications`,
       timestamp: nowIso,
     });
   }
@@ -1725,8 +1750,8 @@ export function getAutomationTemplates(baseUrl: string) {
       sla_sweep: { method: 'POST', url: escalationUrl },
     },
     routing_rules: {
-      LIVE_CRITICAL: ['3x Gmail OAuth Recipients', 'Telegram Bot API', 'WhatsApp Webhook'],
-      ESCALATION_PAST_SLA: ['Escalation Chief Gmail', 'Telegram Escalation Alert'],
+      LIVE_CRITICAL: ['1 of 3 assigned Gmail handlers (hash by alert ID)', 'Telegram Bot API', 'WhatsApp Webhook'],
+            ESCALATION_PAST_SLA: ['Same assigned Gmail handler', 'Telegram Escalation Alert'],
       SIMULATION_OR_DUPLICATE: ['Isolated Sandbox/Duplicate Gmail Profile'],
     },
   };

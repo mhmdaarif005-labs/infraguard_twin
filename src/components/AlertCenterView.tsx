@@ -192,9 +192,10 @@ export const AlertCenterView: React.FC<AlertCenterViewProps> = ({
           </div>
           <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed break-words">
             <strong>1. Threshold Breach</strong> updates the 3D LED gantry &amp; boom barriers, logs the incident in SQLite +{' '}
-            <span className="font-mono">infraguard_data/</span>, and <strong>auto-escalates CRITICAL faults</strong> to{' '}
-            <span className="font-mono text-sky-600 dark:text-sky-400 break-all">{primaryRecipient}</span> &amp; managing webhooks. Engineers can also trigger{' '}
-            <strong>Escalate Now</strong> on any open alert below or send a live example email right now.
+                        <span className="font-mono">infraguard_data/</span>, and <strong>assigns each CRITICAL fault to one of the three Gmail handlers</strong>.
+                        The assigned handler can acknowledge from the one-click link; SLA escalations follow the same assigned handler &amp;
+                        managing webhooks. Engineers can also trigger <strong>Escalate Now</strong> on any open alert below or send a live
+                        example email right now.
           </p>
         </div>
         <button
@@ -780,7 +781,7 @@ export const AlertCenterView: React.FC<AlertCenterViewProps> = ({
             </h3>
             <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
               Escalate <strong className="font-mono">{confirmEscalateAlert.alert_id}</strong> ({confirmEscalateAlert.cause}) and dispatch an escalation email via Gmail to{' '}
-              <strong className="font-mono">{primaryRecipient}</strong>?
+                            the assigned handler for this alert?
             </p>
             <div className="flex items-center justify-end gap-2">
               <button
@@ -798,7 +799,7 @@ export const AlertCenterView: React.FC<AlertCenterViewProps> = ({
                   setConfirmEscalateAlert(null);
                   setEscalatingId(target.alert_id);
                   try {
-                    await onEscalateNow(target.alert_id, primaryRecipient);
+                    await onEscalateNow(target.alert_id);
                   } finally {
                     setEscalatingId(null);
                   }

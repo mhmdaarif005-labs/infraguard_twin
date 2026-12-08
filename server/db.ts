@@ -21,7 +21,7 @@ import type {
   VehicleRoutingMode,
   VehicleRoutingState,
 } from '../src/types/infraguard.ts';
-import { DEFAULT_GMAIL_RECIPIENT } from './defaults.ts';
+import { DEFAULT_GMAIL_RECIPIENT, DEFAULT_GMAIL_RECIPIENTS } from './defaults.ts';
 import { BRIDGE_MODELS, getDeterministicPlaybook, SENSOR_REGISTRY } from './config.ts';
 
 const IS_VERCEL = Boolean(process.env.VERCEL);
@@ -198,41 +198,71 @@ if (vrrDdl?.sql && !vrrDdl.sql.includes('MAINTENANCE_LOCK')) {
 }
 
 function initRoutingSettings() {
-  const defaultRecipient = DEFAULT_GMAIL_RECIPIENT;
   const existing = db.prepare('SELECT id, gmail_recipients_json, escalation_gmail, duplicate_test_gmail FROM routing_settings WHERE id = 1').get() as any;
-  if (!existing) {
-    const defaultDryRun = process.env.DRY_RUN === 'true' ? 1 : 0;
-    const defaultRecipients = JSON.stringify([defaultRecipient, '', '']);
-    db.prepare(`
-      INSERT INTO routing_settings (
-        id, dry_run, gmail_recipients_json, escalation_gmail, duplicate_test_gmail,
-        telegram_chat_id, whatsapp_target, dedupe_cooldown_sec, sla_critical_minutes,
-        sla_warning_minutes, mqtt_broker_url, mqtt_topic, rain_adc_inverted
-      ) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(
-      defaultDryRun,
-      defaultRecipients,
-      defaultRecipient,
-      defaultRecipient,
-      '',
-      '',
-      300,
-      15,
-      60,
-      '',
-      'infraguard/sensors',
-      1
-    );
-  } else if (
-    String(existing.gmail_recipients_json || '').includes('@infraguard.local')
-  ) {
-    db.prepare(`
-      UPDATE routing_settings
-      SET gmail_recipients_json = ?,
-          escalation_gmail = CASE WHEN escalation_gmail LIKE '%@infraguard.local' THEN ? ELSE escalation_gmail END,
-          duplicate_test_gmail = CASE WHEN duplicate_test_gmail LIKE '%@infraguard.local' THEN ? ELSE duplicate_test_gmail END
-      WHERE id = 1
-    `).run(JSON.stringify([defaultRecipient, '', '']), defaultRecipient, defaultRecipient);
+
+  const legacyRecipients = (() => {
+    try {
+      const parsed = JSON.parse(String(existing?.gmail_recipients_json || '[]'));
+      return Array.isArray(parsed) ? parsed.map((v) => String(v || '')) : [];
+    } catch {
+      return [];
+    }
+  })();
+
+  const isLegacySingle =
+    legacyRecipients.length > 0 &&
+    legacyRecipients[0] === DEFAULT_GMAIL_RECIPIENT &&
+    legacyRecipients.slice(1).every((v) => !v);
+
+  const needsDefaultMigration =
+    !existing ||
+    String(existing.gmail_recipients_json || '').includes('@infraguard.local') ||
+    isLegacySingle;
+
+  if (needsDefaultMigration) {
+    const defaultRecipients = JSON.stringify([...DEFAULT_GMAIL_RECIPIENTS]);
+    if (!existing) {
+      const defaultDryRun = process.env.DRY_RUN === 'true' ? 1 : 0;
+      db.prepare(`
+        INSERT INTO routing_settings (
+          id, dry_run, gmail_recipients_json, escalation_gmail, duplicate_test_gmail,
+          telegram_chat_id, whatsapp_target, dedupe_cooldown_sec, sla_critical_minutes,
+          sla_warning_minutes, mqtt_broker_url, mqtt_topic, rain_adc_inverted
+        ) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(
+        defaultDryRun,
+        defaultRecipients,
+        DEFAULT_GMAIL_RECIPIENT,
+        DEFAULT_GMAIL_RECIPIENT,
+        '',
+        '',
+        300,
+        15,
+        60,
+        '',
+        'infraguard/sensors',
+        1
+      );
+    } else {
+      db.prepare(`
+        UPDATE routing_settings
+        SET gmail_recipients_json = ?,
+            escalation_gmail = CASE
+              WHEN escalation_gmail LIKE '%@infraguard.local' OR escalation_gmail = ? THEN ?
+              ELSE escalation_gmail
+            END,
+            duplicate_test_gmail = CASE
+              WHEN duplicate_test_gmail LIKE '%@infraguard.local' THEN ?
+              ELSE duplicate_test_gmail
+            END
+        WHERE id = 1
+      `).run(
+        defaultRecipients,
+        DEFAULT_GMAIL_RECIPIENT,
+        DEFAULT_GMAIL_RECIPIENT,
+        DEFAULT_GMAIL_RECIPIENT
+      );
+    }
   }
 }
 
@@ -509,9 +539,9 @@ ensureAllBridgesBaseline();
 export function getRoutingSettings(): RoutingSettings {
   const row = db.prepare('SELECT * FROM routing_settings WHERE id = 1').get() as any;
   let recipients: [string, string, string] = [
-      DEFAULT_GMAIL_RECIPIENT,
-      '',
-      '',
+      DEFAULT_GMAIL_RECIPIENTS[0],
+      DEFAULT_GMAIL_RECIPIENTS[1],
+      DEFAULT_GMAIL_RECIPIENTS[2],
     ];
   try {
     const parsed = JSON.parse(row.gmail_recipients_json);
