@@ -93,8 +93,11 @@ export const AlertCenterView: React.FC<AlertCenterViewProps> = ({
     text: string;
   } | null>(null);
   const [confirmDispatchId, setConfirmDispatchId] = useState<string | null>(null);
-  const [confirmRealtimeTarget, setConfirmRealtimeTarget] = useState<string | null>(null);
-  const [confirmEscalateAlert, setConfirmEscalateAlert] = useState<AlertRecord | null>(null);
+    const [confirmRealtimeTarget, setConfirmRealtimeTarget] = useState<string | null>(null);
+    const [confirmEscalateAlert, setConfirmEscalateAlert] = useState<AlertRecord | null>(null);
+    const confirmAlert = confirmDispatchId
+      ? alerts.find((a) => a.alert_id === confirmDispatchId)
+      : null;
 
   const filteredAlerts = useMemo(() => {
     return alerts.filter((a) => {
@@ -415,8 +418,14 @@ export const AlertCenterView: React.FC<AlertCenterViewProps> = ({
                       )}
                     </div>
                     <h3 className="text-base font-display font-semibold text-slate-900 dark:text-slate-100 mt-1">
-                      {alert.cause}
-                    </h3>
+                                          {alert.cause}
+                                        </h3>
+                    <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px]">
+                      <span className="text-slate-500 dark:text-slate-400">Assigned handler:</span>
+                      <span className="font-mono font-medium text-sky-700 dark:text-sky-300">
+                        {alert.assigned_handler || '—'}
+                      </span>
+                    </div>
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2">
@@ -689,8 +698,11 @@ export const AlertCenterView: React.FC<AlertCenterViewProps> = ({
               Confirm Outbound Alert Dispatch
             </h3>
             <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-              Dispatch alert <strong>{confirmDispatchId}</strong> immediately via Gmail to{' '}
-              <strong className="font-mono">{primaryRecipient}</strong>
+              Dispatch alert <strong>{confirmDispatchId}</strong> immediately via Gmail to the{' '}
+                            assigned handler:{' '}
+                            <strong className="font-mono">
+                              {confirmAlert?.assigned_handler || primaryRecipient}
+                            </strong>
               {gmailConnected
                 ? ' (plus any configured Telegram/WhatsApp webhooks).'
                 : '. Sign in with Google when prompted to authorize immediate live email delivery.'}
@@ -719,7 +731,7 @@ export const AlertCenterView: React.FC<AlertCenterViewProps> = ({
                 onClick={async () => {
                   const id = confirmDispatchId;
                   setConfirmDispatchId(null);
-                  await onDispatchAlert(id, primaryRecipient);
+                  await onDispatchAlert(id);
                 }}
                 className="px-4 py-2 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold cursor-pointer"
               >

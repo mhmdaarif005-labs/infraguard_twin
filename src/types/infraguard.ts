@@ -122,8 +122,10 @@ export interface AlertRecord {
   recommended_actions: string[];
   enrichment_source: 'GEMINI' | 'DETERMINISTIC';
   escalation_due_at: string;
-  escalated_at: string | null;
-}
+    escalated_at: string | null;
+    /** Populated by /api/alerts from the same alert-id hash used for dispatch. */
+    assigned_handler?: string;
+  }
 
 export interface AcknowledgmentRecord {
   ack_id: string;

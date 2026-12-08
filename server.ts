@@ -52,6 +52,7 @@ import {
   registerSseClient,
   runEscalationAndRetrySweep,
   runIngestionPipeline,
+  selectAssignedRecipient,
   sendTelegramMessage,
   sendWhatsAppWebhook,
 } from './server/pipeline.ts';
@@ -497,8 +498,14 @@ async function buildExpressApp(): Promise<express.Express> {
     const status = (VALID_ALERT_STATUSES.has(rawStatus) ? rawStatus : 'ALL') as AlertStatus | 'ALL' | 'OPEN';
     const source_mode = (VALID_SOURCE_MODES.has(rawSource) ? rawSource : 'ALL') as SourceMode | 'ALL';
 
+    const settings = getRoutingSettings();
+    const alertsWithAssignment = listAlerts({ severity, status, source_mode }).map((alert) => ({
+      ...alert,
+      assigned_handler: selectAssignedRecipient(alert.alert_id, settings.gmail_recipients),
+    }));
+
     res.json({
-      alerts: listAlerts({ severity, status, source_mode }),
+      alerts: alertsWithAssignment,
       kpis: getAlertKpis(source_mode),
       acknowledgments: listAcknowledgments(100),
     });
