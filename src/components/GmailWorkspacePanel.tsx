@@ -27,7 +27,7 @@ import {
 interface GmailWorkspacePanelProps {
   gmailConnected: boolean;
   defaultRecipient: string;
-  onSignInGmail: () => Promise<unknown>;
+  onSignInGmail: (fullAccess?: boolean) => Promise<{ token?: string | null; error?: string } | void>;
   onNotify?: (msg: string) => void;
 }
 
@@ -49,7 +49,8 @@ export const GmailWorkspacePanel: React.FC<GmailWorkspacePanelProps> = ({
   const [selectedLabel, setSelectedLabel] = useState<string>('INBOX');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [loadingInbox, setLoadingInbox] = useState(false);
-  const [workspaceError, setWorkspaceError] = useState<string | null>(null);
+    const [workspaceError, setWorkspaceError] = useState<string | null>(null);
+    const [needsFullAccess, setNeedsFullAccess] = useState(false);
 
   const [composeOpen, setComposeOpen] = useState(false);
   const [composeTo, setComposeTo] = useState(defaultRecipient);
@@ -81,11 +82,27 @@ export const GmailWorkspacePanel: React.FC<GmailWorkspacePanelProps> = ({
       setLabels(lbls);
       setMessages(msgs);
     } catch (err: any) {
-      setWorkspaceError(err?.message || 'Unable to load Gmail mailbox.');
-    } finally {
-      setLoadingInbox(false);
-    }
-  }, [gmailConnected, searchQuery, selectedLabel]);
+          const message = err?.message || 'Unable to load Gmail mailbox.';
+          setWorkspaceError(message);
+          setNeedsFullAccess(/missing permission|insufficient permission|Gmail API 403/i.test(message));
+        } finally {
+          setLoadingInbox(false);
+        }
+      }, [gmailConnected, searchQuery, selectedLabel]);
+
+      const handlePanelSignIn = async (fullAccess: boolean) => {
+        setWorkspaceError(null);
+        try {
+          const result = await onSignInGmail(fullAccess);
+          if (result && typeof result === 'object' && 'error' in result && (result as { error?: string }).error) {
+            setWorkspaceError(String((result as { error: string }).error));
+            return;
+          }
+          await loadMailbox();
+        } catch (err: any) {
+          setWorkspaceError(err?.message || 'Sign-in failed.');
+        }
+      };
 
   useEffect(() => {
     if (gmailConnected) {
@@ -152,7 +169,7 @@ export const GmailWorkspacePanel: React.FC<GmailWorkspacePanelProps> = ({
         </div>
         <button
           type="button"
-          onClick={() => onSignInGmail()}
+          onClick={() => void handlePanelSignIn(true)}
           className="gsi-material-button inline-flex items-center gap-3 px-4 py-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 hover:bg-slate-50 dark:hover:bg-slate-800 text-sm font-medium text-slate-800 dark:text-slate-100 shadow-xs cursor-pointer"
         >
           <span className="w-5 h-5 block shrink-0">
@@ -212,10 +229,19 @@ export const GmailWorkspacePanel: React.FC<GmailWorkspacePanelProps> = ({
       </div>
 
       {workspaceError && (
-        <div className="rounded-lg border border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 p-3 text-xs text-rose-700 dark:text-rose-300">
-          {workspaceError}
-        </div>
-      )}
+              <div className="rounded-lg border border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 p-3 text-xs text-rose-700 dark:text-rose-300 space-y-2">
+                <div>{workspaceError}</div>
+                {needsFullAccess && (
+                  <button
+                    type="button"
+                    onClick={() => void handlePanelSignIn(true)}
+                    className="rounded-lg border border-rose-300 dark:border-rose-700 px-2.5 py-1.5 font-semibold text-rose-700 dark:text-rose-200 hover:bg-rose-100 dark:hover:bg-rose-900/40 cursor-pointer"
+                  >
+                    Grant Gmail Read &amp; Manage Access
+                  </button>
+                )}
+              </div>
+            )}
 
       {composeOpen && (
         <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 p-4 space-y-3 text-xs">

@@ -15,6 +15,7 @@ import type {
   VehicleRoutingMode,
   VehicleRoutingState,
 } from '../src/types/infraguard.ts';
+import { DEFAULT_GMAIL_RECIPIENT } from './defaults.ts';
 import {
   BRIDGE_MODELS,
   getDeterministicPlaybook,
@@ -729,7 +730,7 @@ export async function dispatchAlertNotifications(
           digest_id: null,
           profile_mode: 'ESCALATION',
           channel: 'EMAIL',
-          recipient: escRecipient || 'mhmdaarif005@gmail.com',
+          recipient: escRecipient || DEFAULT_GMAIL_RECIPIENT,
           status: settings.dry_run && !options?.forceLive ? 'DRY_RUN' : 'QUEUED',
           attempts: 1,
           last_attempt_at: nowIso,

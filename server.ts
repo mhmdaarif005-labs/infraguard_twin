@@ -3,6 +3,7 @@ import crypto from 'crypto';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { DEFAULT_GMAIL_RECIPIENT } from './server/defaults.ts';
 import {
   BRIDGE_MODELS,
   POSTGRES_COMPATIBLE_SCHEMA_SQL,
@@ -154,13 +155,26 @@ async function buildExpressApp(): Promise<express.Express> {
   app.disable('x-powered-by');
   app.set('trust proxy', 1);
   app.use((_req: Request, res: Response, next: NextFunction) => {
-    res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
-    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
-    next();
-  });
-  app.use(express.json({ limit: '1mb' }));
-  app.use(express.text({ type: ['text/plain'], limit: '256kb' }));
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+      res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+      if (process.env.NODE_ENV === 'production') {
+        res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+      }
+      next();
+    });
+    app.use(express.json({ limit: '1mb' }));
+    app.use(express.text({ type: ['text/plain'], limit: '256kb' }));
+
+    const apiLimiter = createRateLimiter(300, 60_000);
+    app.use('/api', (req: Request, res: Response, next: NextFunction) => {
+      // Never let a proxy or browser cache API snapshots/settings.
+      res.setHeader('Cache-Control', 'no-store');
+      if (req.path === '/api/health' || req.path === '/api/healthz' || req.path === '/api/stream') {
+        return next();
+      }
+      return apiLimiter(req, res, next);
+    });
 
   const ingestLimiter = createRateLimiter(180, 60_000);
   const dispatchLimiter = createRateLimiter(30, 60_000);
@@ -175,15 +189,13 @@ async function buildExpressApp(): Promise<express.Express> {
       env: process.env.NODE_ENV || 'development',
       uptime_seconds: Math.round(process.uptime()),
       storage: {
-        sqlite_path: DB_PATH,
-        sync_root: SYNC_ROOT_DIR,
-        persistent_disk_configured: Boolean(process.env.RENDER_DISK_PATH?.trim()),
-        rows_total:
-          dbSummary.telemetry_rows +
-          dbSummary.alerts_rows +
-          dbSummary.acknowledgments_rows +
-          dbSummary.notifications_rows,
-      },
+              persistent_disk_configured: Boolean(process.env.RENDER_DISK_PATH?.trim()),
+              rows_total:
+                dbSummary.telemetry_rows +
+                dbSummary.alerts_rows +
+                dbSummary.acknowledgments_rows +
+                dbSummary.notifications_rows,
+            },
       timestamp: new Date().toISOString(),
     });
   });
@@ -759,8 +771,8 @@ async function buildExpressApp(): Promise<express.Express> {
   });
 
   app.post('/api/notifications/client-error', dispatchLimiter, (req: Request, res: Response) => {
-    const rawRec = String(req.body?.recipient || 'mhmdaarif005@gmail.com').trim();
-    const recipient = isValidEmailAddress(rawRec) ? rawRec : 'mhmdaarif005@gmail.com';
+    const rawRec = String(req.body?.recipient || DEFAULT_GMAIL_RECIPIENT).trim();
+        const recipient = isValidEmailAddress(rawRec) ? rawRec : DEFAULT_GMAIL_RECIPIENT;
     const errorMessage = String(req.body?.error_message || 'Unknown client OAuth failure').slice(0, 400);
     const log = insertNotificationLog({
       delivery_id: `DLV-${Date.now()}-${Math.floor(Math.random() * 10000)}`,

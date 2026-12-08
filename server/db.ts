@@ -21,6 +21,7 @@ import type {
   VehicleRoutingMode,
   VehicleRoutingState,
 } from '../src/types/infraguard.ts';
+import { DEFAULT_GMAIL_RECIPIENT } from './defaults.ts';
 import { BRIDGE_MODELS, getDeterministicPlaybook, SENSOR_REGISTRY } from './config.ts';
 
 const IS_VERCEL = Boolean(process.env.VERCEL);
@@ -197,7 +198,7 @@ if (vrrDdl?.sql && !vrrDdl.sql.includes('MAINTENANCE_LOCK')) {
 }
 
 function initRoutingSettings() {
-  const defaultRecipient = 'mhmdaarif005@gmail.com';
+  const defaultRecipient = DEFAULT_GMAIL_RECIPIENT;
   const existing = db.prepare('SELECT id, gmail_recipients_json, escalation_gmail, duplicate_test_gmail FROM routing_settings WHERE id = 1').get() as any;
   if (!existing) {
     const defaultDryRun = process.env.DRY_RUN === 'true' ? 1 : 0;
@@ -508,10 +509,10 @@ ensureAllBridgesBaseline();
 export function getRoutingSettings(): RoutingSettings {
   const row = db.prepare('SELECT * FROM routing_settings WHERE id = 1').get() as any;
   let recipients: [string, string, string] = [
-    '23ec066@drngpit.ac.in',
-    '',
-    '',
-  ];
+      DEFAULT_GMAIL_RECIPIENT,
+      '',
+      '',
+    ];
   try {
     const parsed = JSON.parse(row.gmail_recipients_json);
     if (Array.isArray(parsed)) {

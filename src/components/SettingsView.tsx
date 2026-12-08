@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { User } from 'firebase/auth';
+import type { User } from '../lib/gmailAuth';
 import {
   Activity,
   Box,
@@ -15,6 +15,7 @@ import {
   Upload,
 } from 'lucide-react';
 import { usePreferencesStore } from '../store/preferencesStore';
+import { DEFAULT_GMAIL_RECIPIENT } from '../lib/settingsDefaults';
 import { useTwinStore } from '../store/twinStore';
 import { BridgeMaterialMode, CameraProjection, HeatmapMode, RoutingSettings } from '../types/infraguard';
 import { ConnectionHealthMatrix } from './ConnectionHealthMatrix';
@@ -28,7 +29,7 @@ interface SettingsViewProps {
   onResetDemo: () => Promise<void>;
   gmailUser: User | null;
   gmailTokenActive: boolean;
-  onSignInGmail: () => Promise<void>;
+  onSignInGmail: (fullAccess?: boolean) => Promise<{ token?: string | null; error?: string } | void>;
   onSignOutGmail: () => Promise<void>;
   onSendRealtimeEmail: (alertId?: string, recipientOverride?: string) => Promise<void>;
   gmailAuthError: string | null;
@@ -61,7 +62,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 }) => {
   const [activeTab, setActiveTab] = useState<SettingsTab>('simulation');
   const [form, setForm] = useState<RoutingSettings>(settings);
-  useEffect(() => {
+  const primaryRecipient =
+    form.gmail_recipients.find((r) => r.trim().length > 0 && !r.includes('@infraguard.local'))?.trim() ||
+    DEFAULT_GMAIL_RECIPIENT;
+    useEffect(() => {
     setForm(settings);
   }, [settings]);
 
@@ -599,9 +603,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             mqttTopic={form.mqtt_topic}
             onSignInGmail={onSignInGmail}
             onSendRealtimeEmail={async () => {
-              setConfirmRealtimeEmailTarget(
-                form.gmail_recipients[0] || gmailUser?.email || 'mhmdaarif005@gmail.com'
-              );
+              setConfirmRealtimeEmailTarget(primaryRecipient);
             }}
           />
 
@@ -673,7 +675,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                         ● Gmail Dispatch Connected
                       </div>
                       <div className="text-sm font-medium text-slate-900 dark:text-slate-100 mt-0.5">
-                        {gmailUser?.email || form.gmail_recipients[0] || 'mhmdaarif005@gmail.com'}
+                        {gmailUser?.email || primaryRecipient}
                       </div>
                     </div>
                     <button
@@ -688,23 +690,21 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     type="button"
                     disabled={sendingTestEmail}
                     onClick={() =>
-                      setConfirmRealtimeEmailTarget(
-                        form.gmail_recipients[0] || gmailUser?.email || 'mhmdaarif005@gmail.com'
-                      )
+                      setConfirmRealtimeEmailTarget(primaryRecipient)
                     }
                     className="w-full flex items-center justify-center gap-2 px-4 py-2 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
                   >
                     <Mail className="w-3.5 h-3.5" />
                     {sendingTestEmail
                       ? 'Sending Real-Time Alert...'
-                      : `Send Real-Time CRITICAL Alert to ${form.gmail_recipients[0] || gmailUser?.email || 'mhmdaarif005@gmail.com'}`}
+                      : `Send Real-Time CRITICAL Alert to ${primaryRecipient}`}
                   </button>
                 </div>
               ) : (
                 <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
-                    onClick={onSignInGmail}
+                    onClick={() => void onSignInGmail()}
                     className="gsi-material-button inline-flex items-center gap-3 px-4 py-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 hover:bg-slate-50 dark:hover:bg-slate-800 text-sm font-medium text-slate-800 dark:text-slate-100 shadow-xs cursor-pointer"
                   >
                     <div className="w-5 h-5 shrink-0">
@@ -722,7 +722,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     type="button"
                     disabled={sendingTestEmail}
                     onClick={() =>
-                      setConfirmRealtimeEmailTarget(form.gmail_recipients[0] || 'mhmdaarif005@gmail.com')
+                      setConfirmRealtimeEmailTarget(primaryRecipient)
                     }
                     className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
                   >
@@ -749,7 +749,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
           <GmailWorkspacePanel
             gmailConnected={gmailTokenActive}
-            defaultRecipient={form.gmail_recipients[0] || gmailUser?.email || 'mhmdaarif005@gmail.com'}
+            defaultRecipient={primaryRecipient}
             onSignInGmail={onSignInGmail}
             onNotify={onNotify}
           />

@@ -1,4 +1,5 @@
-import { User } from 'firebase/auth';
+import type { User } from './lib/gmailAuth';
+import { DEFAULT_GMAIL_RECIPIENT } from './lib/settingsDefaults';
 import {
   Activity,
   AlertTriangle,
@@ -673,41 +674,45 @@ export default function App() {
     return headers;
   };
 
-  const handleSignInGmail = async (): Promise<{ token: string | null; error?: string }> => {
-    setGmailAuthError(null);
-    const hint =
-      settings?.gmail_recipients.find((r) => r.trim().length > 0) ||
-      gmailUser?.email ||
-      'mhmdaarif005@gmail.com';
-    try {
-      const res = await signInWithGmail(hint);
-      if (res.user) setGmailUser(res.user);
-      setGmailTokenActive(true);
-      const emailAddr = res.email || res.user?.email;
-      if (
-        emailAddr &&
-        settings &&
-        (!settings.gmail_recipients[0] || settings.gmail_recipients[0].includes('@infraguard.local'))
-      ) {
-        await handleSaveSettings({
-          gmail_recipients: [emailAddr, settings.gmail_recipients[1] || '', settings.gmail_recipients[2] || ''],
-        });
+  const configuredRecipient =
+      settings?.gmail_recipients.find((r) => r.trim().length > 0 && !r.includes('@infraguard.local'))?.trim() ||
+      DEFAULT_GMAIL_RECIPIENT;
+
+    const handleSignInGmail = async (fullAccess = false): Promise<{ token: string | null; error?: string }> => {
+      setGmailAuthError(null);
+      const hint = gmailUser?.email || undefined;
+      try {
+        const res = await signInWithGmail(hint, { fullAccess });
+        if (res.user) setGmailUser(res.user);
+        setGmailTokenActive(true);
+        const emailAddr = res.email || res.user?.email;
+        if (
+          settings &&
+          (!settings.gmail_recipients[0] || settings.gmail_recipients[0].includes('@infraguard.local'))
+        ) {
+          await handleSaveSettings({
+            gmail_recipients: [
+              DEFAULT_GMAIL_RECIPIENT,
+              settings.gmail_recipients[1] || '',
+              settings.gmail_recipients[2] || '',
+            ],
+          });
+        }
+        showToast(`Connected Gmail dispatch${emailAddr ? ` for ${emailAddr}` : ''} → ${configuredRecipient}`);
+        return { token: res.accessToken };
+      } catch (err: any) {
+        const msg = err?.message || 'Google sign-in cancelled or failed.';
+        setGmailAuthError(msg);
+        fetch('/api/notifications/client-error', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ recipient: configuredRecipient, error_message: msg }),
+        })
+          .then(() => fetchBootstrap())
+          .catch(() => {});
+        return { token: null, error: msg };
       }
-      showToast(`Connected Gmail dispatch${emailAddr ? ` for ${emailAddr}` : ''}`);
-      return { token: res.accessToken };
-    } catch (err: any) {
-      const msg = err?.message || 'Google sign-in cancelled or failed.';
-      setGmailAuthError(msg);
-      fetch('/api/notifications/client-error', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ recipient: hint, error_message: msg }),
-      })
-        .then(() => fetchBootstrap())
-        .catch(() => {});
-      return { token: null, error: msg };
-    }
-  };
+    };
 
   const handleSignOutGmail = async () => {
     await signOutGmail();
@@ -1360,14 +1365,8 @@ export default function App() {
               onDispatchAlert={handleDispatchAlert}
               onEscalateNow={handleEscalateNow}
               onSendRealtimeEmail={handleSendRealtimeEmail}
-              onSignInGmail={async () => {
-                await handleSignInGmail();
-              }}
-              primaryRecipient={
-                settings.gmail_recipients.find((r) => r.trim().length > 0) ||
-                gmailUser?.email ||
-                'mhmdaarif005@gmail.com'
-              }
+                            onSignInGmail={() => handleSignInGmail(false).then(() => undefined)}
+                                          primaryRecipient={configuredRecipient}
               gmailConnected={gmailTokenActive}
               gmailAuthError={gmailAuthError}
               onClearMailError={() => setGmailAuthError(null)}
@@ -1396,9 +1395,7 @@ export default function App() {
               onResetDemo={handleResetDemo}
               gmailUser={gmailUser}
               gmailTokenActive={gmailTokenActive}
-              onSignInGmail={async () => {
-                await handleSignInGmail();
-              }}
+              onSignInGmail={(fullAccess) => handleSignInGmail(Boolean(fullAccess))}
               onSignOutGmail={handleSignOutGmail}
               onSendRealtimeEmail={handleSendRealtimeEmail}
               gmailAuthError={gmailAuthError}
