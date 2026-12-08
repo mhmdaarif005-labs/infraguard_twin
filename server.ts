@@ -13,6 +13,7 @@ import {
   acknowledgeAlertInDb,
   clearAcknowledgedAlerts,
   clearNonHardwareDemoData,
+  DB_PATH,
   getAlertById,
   getAlertKpis,
   getDatabaseOrganizationSummary,
@@ -56,6 +57,7 @@ import {
 import {
   getSyncManifest,
   readSyncedFile,
+  SYNC_ROOT_DIR,
   syncAllWorkspaceData,
 } from './server/syncRoot.ts';
 import type {
@@ -111,6 +113,10 @@ function getSafeReqOrigin(req: Request): string {
   if (envApp && envApp !== 'MY_APP_URL' && /^https?:\/\//.test(envApp)) {
     return envApp.replace(/\/$/, '');
   }
+  const renderUrl = process.env.RENDER_EXTERNAL_URL;
+  if (renderUrl && /^https?:\/\//.test(renderUrl)) {
+    return renderUrl.replace(/\/$/, '');
+  }
   return 'http://localhost:3000';
 }
 
@@ -146,6 +152,7 @@ export function createApp(): Promise<express.Express> {
 async function buildExpressApp(): Promise<express.Express> {
   const app = express();
   app.disable('x-powered-by');
+  app.set('trust proxy', 1);
   app.use((_req: Request, res: Response, next: NextFunction) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
@@ -158,6 +165,28 @@ async function buildExpressApp(): Promise<express.Express> {
   const ingestLimiter = createRateLimiter(180, 60_000);
   const dispatchLimiter = createRateLimiter(30, 60_000);
   const exportLimiter = createRateLimiter(25, 60_000);
+
+  // Render health check & readiness endpoint
+  app.get(['/api/health', '/healthz'], (_req: Request, res: Response) => {
+    const dbSummary = getDatabaseOrganizationSummary();
+    res.status(200).json({
+      ok: true,
+      service: 'infraguard-bridge-twin',
+      env: process.env.NODE_ENV || 'development',
+      uptime_seconds: Math.round(process.uptime()),
+      storage: {
+        sqlite_path: DB_PATH,
+        sync_root: SYNC_ROOT_DIR,
+        persistent_disk_configured: Boolean(process.env.RENDER_DISK_PATH?.trim()),
+        rows_total:
+          dbSummary.telemetry_rows +
+          dbSummary.alerts_rows +
+          dbSummary.acknowledgments_rows +
+          dbSummary.notifications_rows,
+      },
+      timestamp: new Date().toISOString(),
+    });
+  });
 
   // SSE live telemetry & alert updates (no proxy buffering)
   app.get('/api/stream', (req: Request, res: Response) => {
@@ -1047,8 +1076,11 @@ async function buildExpressApp(): Promise<express.Express> {
       });
       app.use(vite.middlewares);
     } else {
-      const distDir = path.resolve(process.cwd(), 'dist');
+      const distDir = path.join(process.cwd(), 'dist');
       app.use(express.static(distDir));
+      app.use('/api', (_req, res) => {
+        res.status(404).json({ error: 'API route not found' });
+      });
       app.get('*', (_req, res) => {
         res.sendFile(path.join(distDir, 'index.html'));
       });

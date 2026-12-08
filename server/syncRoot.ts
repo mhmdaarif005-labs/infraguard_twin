@@ -2,6 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import { BRIDGE_MODELS } from './config.ts';
 import {
+  DB_PATH,
   getAlertKpis,
   getDatabaseOrganizationSummary,
   getLatestReadingsBySensor,
@@ -16,10 +17,13 @@ import {
 } from './db.ts';
 import type { SyncManifest, SyncRootFileInfo, TelemetryReading } from '../src/types/infraguard.ts';
 
+const RENDER_DISK_PATH = process.env.RENDER_DISK_PATH?.trim();
 export const SYNC_ROOT_NAME = 'infraguard_data';
 export const SYNC_ROOT_DIR = process.env.VERCEL
   ? path.join('/tmp', SYNC_ROOT_NAME)
-  : path.resolve(process.cwd(), SYNC_ROOT_NAME);
+  : RENDER_DISK_PATH
+  ? path.join(path.resolve(RENDER_DISK_PATH), SYNC_ROOT_NAME)
+  : path.join(process.cwd(), SYNC_ROOT_NAME);
 
 function ensureDir(dirPath: string) {
   if (!fs.existsSync(dirPath)) {
@@ -143,7 +147,7 @@ export function syncAllWorkspaceData(focusBridgeId?: string): SyncManifest {
 
   writeJsonAtomic(path.join(SYNC_ROOT_DIR, 'database', 'organized_summary.json'), {
     synced_at: nowIso,
-    sqlite_file: 'data/infraguard.db',
+    sqlite_file: process.env.RENDER_DISK_PATH?.trim() ? DB_PATH : 'data/infraguard.db',
     table_counts: dbSummary,
     kpis,
     settings_summary: {

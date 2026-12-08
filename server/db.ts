@@ -24,12 +24,17 @@ import type {
 import { BRIDGE_MODELS, getDeterministicPlaybook, SENSOR_REGISTRY } from './config.ts';
 
 const IS_VERCEL = Boolean(process.env.VERCEL);
-const DATA_DIR = IS_VERCEL ? '/tmp/infraguard-data' : path.resolve(process.cwd(), 'data');
+const RENDER_DISK_PATH = process.env.RENDER_DISK_PATH?.trim();
+export const DATA_DIR = IS_VERCEL
+  ? '/tmp/infraguard-data'
+  : RENDER_DISK_PATH
+  ? path.join(path.resolve(RENDER_DISK_PATH), 'data')
+  : path.join(process.cwd(), 'data');
 if (!fs.existsSync(DATA_DIR)) {
   fs.mkdirSync(DATA_DIR, { recursive: true });
 }
 
-const DB_PATH = path.join(DATA_DIR, 'infraguard.db');
+export const DB_PATH = path.join(DATA_DIR, 'infraguard.db');
 const db = new Database(DB_PATH);
 
 try {

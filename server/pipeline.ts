@@ -156,7 +156,8 @@ export function isAllowedPublicOrigin(rawOrigin: string): boolean {
       hostname === '0.0.0.0' ||
       hostname.endsWith('.run.app') ||
       hostname.endsWith('.aistudio.google.com') ||
-      hostname.endsWith('.vercel.app')
+      hostname.endsWith('.vercel.app') ||
+      hostname.endsWith('.onrender.com')
     ) {
       return true;
     }
@@ -166,6 +167,13 @@ export function isAllowedPublicOrigin(rawOrigin: string): boolean {
         if (new URL(envApp).hostname.toLowerCase() === hostname) return true;
       } catch {
         // ignore invalid APP_URL
+      }
+    }
+    if (process.env.RENDER_EXTERNAL_URL) {
+      try {
+        if (new URL(process.env.RENDER_EXTERNAL_URL).hostname.toLowerCase() === hostname) return true;
+      } catch {
+        // ignore invalid RENDER_EXTERNAL_URL
       }
     }
     if (process.env.VERCEL_URL && process.env.VERCEL_URL.toLowerCase() === hostname) {
@@ -183,6 +191,9 @@ function getAppBaseUrl(reqOrigin?: string): string {
   }
   if (process.env.APP_URL && process.env.APP_URL !== 'MY_APP_URL' && /^https?:\/\//.test(process.env.APP_URL)) {
     return process.env.APP_URL.replace(/\/$/, '');
+  }
+  if (process.env.RENDER_EXTERNAL_URL && /^https?:\/\//.test(process.env.RENDER_EXTERNAL_URL)) {
+    return process.env.RENDER_EXTERNAL_URL.replace(/\/$/, '');
   }
   if (process.env.VERCEL_URL) {
     return `https://${process.env.VERCEL_URL.replace(/^https?:\/\//, '')}`;
