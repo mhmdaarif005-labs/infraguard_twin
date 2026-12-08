@@ -653,8 +653,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 </div>
               </div>
               <div className="text-xs text-slate-500 dark:text-slate-400 font-mono">
-                Server Webhooks: Telegram {settings.telegram_configured ? 'Configured' : 'Set TELEGRAM_BOT_TOKEN in Secrets'} ·
-                WhatsApp {settings.whatsapp_configured ? 'Configured' : 'Set WHATSAPP_WEBHOOK_URL in Secrets'}
+                Optional Relay Channels: Telegram (Simulated Demo Mode) · WhatsApp (Simulated Demo Mode) · Webhook Ingest (Open Demo Ready)
               </div>
             </div>
 

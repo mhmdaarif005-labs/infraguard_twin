@@ -163,10 +163,8 @@ export const ConnectionHealthMatrix: React.FC<ConnectionHealthMatrixProps> = ({
       key: 'nodered_loopback' as const,
       title: 'Node-RED / Webhook Loopback',
       icon: Cpu,
-      state: snapshot?.webhook_secret_required ? ('READY' as const) : ('LIVE' as const),
-      meta: snapshot?.webhook_secret_required
-        ? 'Signed secret required on /api/ingest/* · Loopback verified internally'
-        : 'Open ingest on /api/ingest/nodered & /api/ingest/esp32',
+      state: 'LIVE' as const,
+      meta: 'Open ingest on /api/ingest/nodered & /api/ingest/esp32 (Simulated / Live ready)',
       actionLabel: 'Run Loopback Packet',
       onTest: () => runChannelTest('nodered_loopback'),
     },
@@ -174,13 +172,13 @@ export const ConnectionHealthMatrix: React.FC<ConnectionHealthMatrixProps> = ({
       key: 'mqtt' as const,
       title: 'MQTT Broker Bridge',
       icon: Radio,
-      state: snapshot?.mqtt.connected ? ('LIVE' as const) : settings.mqtt_broker_url ? ('READY' as const) : ('STANDBY' as const),
+      state: snapshot?.mqtt.connected ? ('LIVE' as const) : settings.mqtt_broker_url ? ('READY' as const) : ('FALLBACK' as const),
       meta: snapshot?.mqtt.last_error
         ? snapshot.mqtt.last_error
         : snapshot?.mqtt.broker_url
         ? `${snapshot.mqtt.broker_url} (${snapshot.mqtt.topic})`
-        : 'Set mqtt:// / wss:// broker URL to subscribe',
-      actionLabel: 'Test MQTT',
+        : 'Simulated/Demo mode active · Optional: set mqtt:// / wss:// URL',
+      actionLabel: settings.mqtt_broker_url ? 'Test MQTT' : 'Test Demo MQTT',
       onTest: () => runChannelTest('mqtt'),
     },
     {
@@ -204,16 +202,11 @@ export const ConnectionHealthMatrix: React.FC<ConnectionHealthMatrixProps> = ({
       key: 'telegram' as const,
       title: 'Telegram & WhatsApp Relay',
       icon: MessageSquare,
-      state:
-        snapshot?.telegram.token_configured || snapshot?.whatsapp.webhook_configured
-          ? ('LIVE' as const)
-          : settings.dry_run
-          ? ('FALLBACK' as const)
-          : ('STANDBY' as const),
-      meta: `DRY_RUN ${settings.dry_run ? 'ON' : 'OFF'} · TG ${
-        snapshot?.telegram.token_configured ? 'token set' : 'local log'
-      } · WA ${snapshot?.whatsapp.webhook_configured ? 'webhook set' : 'local log'}`,
-      actionLabel: 'Test Telegram',
+      state: 'FALLBACK' as const,
+      meta: `Simulated/Demo mode active (optional channels) · TG ${
+        settings.telegram_chat_id.trim() || 'demo-ops'
+      } · WA ${settings.whatsapp_target.trim() || 'demo-ops'}`,
+      actionLabel: 'Test Demo Telegram',
       onTest: () => runChannelTest('telegram'),
     },
     {

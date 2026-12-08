@@ -1,8 +1,8 @@
 {
-  "synced_at": "2026-12-08T09:29:56.553Z",
+  "synced_at": "2026-12-08T09:43:00.856Z",
   "sqlite_file": "data/infraguard.db",
   "table_counts": {
-    "telemetry_rows": 351,
+    "telemetry_rows": 357,
     "alerts_rows": 19,
     "acknowledgments_rows": 1,
     "notifications_rows": 37,

@@ -1,9 +1,9 @@
 {
-  "synced_at": "2026-12-08T09:29:56.553Z",
+  "synced_at": "2026-12-08T09:43:00.856Z",
   "count": 37,
   "deliveries": [
     {
-      "delivery_id": "DLV-1796721719444-3885",
+      "delivery_id": "DLV-1796722891161-8584",
       "alert_id": "ALT-58258-16",
       "digest_id": null,
       "profile_mode": "ESCALATION",
@@ -11,12 +11,12 @@
       "recipient": "23ec066@drngpit.ac.in",
       "status": "QUEUED",
       "attempts": 1,
-      "last_attempt_at": "2026-12-08T09:21:59.444Z",
+      "last_attempt_at": "2026-12-08T09:41:31.161Z",
       "error_message": "Sign in with Gmail OAuth to dispatch live managing-team escalation email",
-      "payload_preview": "[CRITICAL ESCALATION] [WARNING ALARM] ALT-58258-16 — Excessive Longitudinal Deck Vibration (AX) (Z3-MIDSPAN) | Rule: ALL_ALLOWED | Ack: https://ais-dev-syaw7b7hx45r2dq5v7rbxd-401328977360.asia-northeast1.run.app/api/ack/one-click?token=eyJhbGVydF9pZCI6IkFMVC01ODI1OC0xNiIsImV4cCI6MTc5NzMyNjUxOTQ0NH0.F3NWnqs9Ov1EifMJzrqf-Z1OjWQV1fs8CnZQAAhKoIU"
+      "payload_preview": "[CRITICAL ESCALATION] [WARNING ALARM] ALT-58258-16 — Excessive Longitudinal Deck Vibration (AX) (Z3-MIDSPAN) | Rule: ALL_ALLOWED | Ack: https://ais-dev-syaw7b7hx45r2dq5v7rbxd-401328977360.asia-northeast1.run.app/api/ack/one-click?token=eyJhbGVydF9pZCI6IkFMVC01ODI1OC0xNiIsImV4cCI6MTc5NzMyNzY5MTE2MX0.NZ7xM-qlANlkGFJk19dIUNwvjO2a42NVXQRa3lyD-MQ"
     },
     {
-      "delivery_id": "DLV-1796721719443-863",
+      "delivery_id": "DLV-1796722891160-4776",
       "alert_id": "ALT-60371-78",
       "digest_id": null,
       "profile_mode": "ESCALATION",
@@ -24,12 +24,12 @@
       "recipient": "23ec066@drngpit.ac.in",
       "status": "QUEUED",
       "attempts": 1,
-      "last_attempt_at": "2026-12-08T09:21:59.443Z",
+      "last_attempt_at": "2026-12-08T09:41:31.160Z",
       "error_message": "Sign in with Gmail OAuth to dispatch live managing-team escalation email",
-      "payload_preview": "[CRITICAL ESCALATION] [WARNING ALARM] ALT-60371-78 — Critical Vertical Deck Impact & Structural Load Spike (AZ) (Z3-MIDSPAN) | Rule: ALL_ALLOWED | Ack: https://ais-dev-syaw7b7hx45r2dq5v7rbxd-401328977360.asia-northeast1.run.app/api/ack/one-click?token=eyJhbGVydF9pZCI6IkFMVC02MDM3MS03OCIsImV4cCI6MTc5NzMyNjUxOTQ0Mn0.boReUFCLo5qqIX0WRHis_8mJeamdHHuFKLoV5ADlWk0"
+      "payload_preview": "[CRITICAL ESCALATION] [WARNING ALARM] ALT-60371-78 — Critical Vertical Deck Impact & Structural Load Spike (AZ) (Z3-MIDSPAN) | Rule: ALL_ALLOWED | Ack: https://ais-dev-syaw7b7hx45r2dq5v7rbxd-401328977360.asia-northeast1.run.app/api/ack/one-click?token=eyJhbGVydF9pZCI6IkFMVC02MDM3MS03OCIsImV4cCI6MTc5NzMyNzY5MTE1OX0.5LF0oL2f94HYm6qP0bqFmVeSeXrjs9H_svpeM5PwGiI"
     },
     {
-      "delivery_id": "DLV-1796721719441-6587",
+      "delivery_id": "DLV-1796722891158-5240",
       "alert_id": "ALT-60470-52",
       "digest_id": null,
       "profile_mode": "ESCALATION",
@@ -37,12 +37,12 @@
       "recipient": "23ec066@drngpit.ac.in",
       "status": "QUEUED",
       "attempts": 1,
-      "last_attempt_at": "2026-12-08T09:21:59.441Z",
+      "last_attempt_at": "2026-12-08T09:41:31.158Z",
       "error_message": "Sign in with Gmail OAuth to dispatch live managing-team escalation email",
-      "payload_preview": "[CRITICAL ESCALATION] [WARNING ALARM] ALT-60470-52 — Stay Cable Over-Tension Alert (Z4-PYLON-WEST) | Rule: ALL_ALLOWED | Ack: https://ais-dev-syaw7b7hx45r2dq5v7rbxd-401328977360.asia-northeast1.run.app/api/ack/one-click?token=eyJhbGVydF9pZCI6IkFMVC02MDQ3MC01MiIsImV4cCI6MTc5NzMyNjUxOTQ0MX0.Fjl9qa-fl91YGZVTH_Ciq6g8SQ-UqY19V9TVuVd1ToQ"
+      "payload_preview": "[CRITICAL ESCALATION] [WARNING ALARM] ALT-60470-52 — Stay Cable Over-Tension Alert (Z4-PYLON-WEST) | Rule: ALL_ALLOWED | Ack: https://ais-dev-syaw7b7hx45r2dq5v7rbxd-401328977360.asia-northeast1.run.app/api/ack/one-click?token=eyJhbGVydF9pZCI6IkFMVC02MDQ3MC01MiIsImV4cCI6MTc5NzMyNzY5MTE1OH0.5kZ9V2jxSyKr21QccA-pZp3VWSspBOVHhGiHmNzR3Bg"
     },
     {
-      "delivery_id": "DLV-1796721719440-6536",
+      "delivery_id": "DLV-1796722891157-763",
       "alert_id": "ALT-60663-85",
       "digest_id": null,
       "profile_mode": "ESCALATION",
@@ -50,12 +50,12 @@
       "recipient": "23ec066@drngpit.ac.in",
       "status": "QUEUED",
       "attempts": 1,
-      "last_attempt_at": "2026-12-08T09:21:59.440Z",
+      "last_attempt_at": "2026-12-08T09:41:31.157Z",
       "error_message": "Sign in with Gmail OAuth to dispatch live managing-team escalation email",
-      "payload_preview": "[CRITICAL ESCALATION] [WARNING ALARM] ALT-60663-85 — Substructure Pier Tilt / Scour Anomaly (Z6-PIER-SOUTH) | Rule: ALL_ALLOWED | Ack: https://ais-dev-syaw7b7hx45r2dq5v7rbxd-401328977360.asia-northeast1.run.app/api/ack/one-click?token=eyJhbGVydF9pZCI6IkFMVC02MDY2My04NSIsImV4cCI6MTc5NzMyNjUxOTQ0MH0.P1dc1cErwiGIrz01YHLG9wSe2qh9ShDavlbtOUo10XI"
+      "payload_preview": "[CRITICAL ESCALATION] [WARNING ALARM] ALT-60663-85 — Substructure Pier Tilt / Scour Anomaly (Z6-PIER-SOUTH) | Rule: ALL_ALLOWED | Ack: https://ais-dev-syaw7b7hx45r2dq5v7rbxd-401328977360.asia-northeast1.run.app/api/ack/one-click?token=eyJhbGVydF9pZCI6IkFMVC02MDY2My04NSIsImV4cCI6MTc5NzMyNzY5MTE1N30.AUCGHNQS07UgfL1FwZdotEh5-Z1qoxFMkwlUcPA7SFg"
     },
     {
-      "delivery_id": "DLV-1796721719438-6630",
+      "delivery_id": "DLV-1796722891154-48",
       "alert_id": "ALT-55147-23",
       "digest_id": null,
       "profile_mode": "ESCALATION",
@@ -63,9 +63,9 @@
       "recipient": "23ec066@drngpit.ac.in",
       "status": "QUEUED",
       "attempts": 1,
-      "last_attempt_at": "2026-12-08T09:21:59.438Z",
+      "last_attempt_at": "2026-12-08T09:41:31.154Z",
       "error_message": "Sign in with Gmail OAuth to dispatch live managing-team escalation email",
-      "payload_preview": "[CRITICAL ESCALATION] [WARNING ALARM] ALT-55147-23 — Lateral Sway & Wind-Induced Oscillation (AY) (Z3-MIDSPAN) | Rule: ALL_ALLOWED | Ack: https://ais-dev-syaw7b7hx45r2dq5v7rbxd-401328977360.asia-northeast1.run.app/api/ack/one-click?token=eyJhbGVydF9pZCI6IkFMVC01NTE0Ny0yMyIsImV4cCI6MTc5NzMyNjUxOTQzN30.Pl9BnhmErkuxWFGvHAvdm4Mly4gLvRTfOLJMojWRhzE"
+      "payload_preview": "[CRITICAL ESCALATION] [WARNING ALARM] ALT-55147-23 — Lateral Sway & Wind-Induced Oscillation (AY) (Z3-MIDSPAN) | Rule: ALL_ALLOWED | Ack: https://ais-dev-syaw7b7hx45r2dq5v7rbxd-401328977360.asia-northeast1.run.app/api/ack/one-click?token=eyJhbGVydF9pZCI6IkFMVC01NTE0Ny0yMyIsImV4cCI6MTc5NzMyNzY5MTE1M30.X9uo_DxxGy_NuG5A4UWW2ythrrBy2N9ySMkd8zDilx4"
     },
     {
       "delivery_id": "DLV-1796708678659-1152",

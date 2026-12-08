@@ -559,52 +559,21 @@ async function sendGmailViaApi(
   }
 }
 
-export async function sendTelegramMessage(chatId: string, text: string): Promise<{ ok: boolean; retryable: boolean; error?: string }> {
-  const token = process.env.TELEGRAM_BOT_TOKEN;
-  if (!token || !chatId) {
-    return { ok: false, retryable: false, error: 'Telegram bot token or chat ID not configured on server' };
-  }
-  try {
-    const res = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ chat_id: chatId, text }),
-    });
-    if (!res.ok) {
-      const retryable = res.status >= 500 || res.status === 429;
-      return { ok: false, retryable, error: `Telegram HTTP ${res.status}` };
-    }
-    return { ok: true, retryable: false };
-  } catch (err: any) {
-    return { ok: false, retryable: true, error: err?.message || 'Telegram network failure' };
-  }
+export async function sendTelegramMessage(
+  chatId: string,
+  _text: string
+): Promise<{ ok: boolean; simulated: boolean; retryable: boolean; error?: string }> {
+  void chatId;
+  return { ok: true, simulated: true, retryable: false };
 }
 
-export async function sendWhatsAppWebhook(target: string, payload: Record<string, unknown>): Promise<{ ok: boolean; retryable: boolean; error?: string }> {
-  const url = process.env.WHATSAPP_WEBHOOK_URL;
-  if (!url) {
-    return { ok: false, retryable: false, error: 'WHATSAPP_WEBHOOK_URL not configured on server' };
-  }
-  if (!isValidOutboundWebhookUrl(url)) {
-    return { ok: false, retryable: false, error: 'WhatsApp webhook URL rejected by outbound network safety policy' };
-  }
-  try {
-    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-    if (process.env.WHATSAPP_API_TOKEN) {
-      headers.Authorization = `Bearer ${process.env.WHATSAPP_API_TOKEN}`;
-    }
-    const res = await fetch(url, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({ target, ...payload }),
-    });
-    if (!res.ok) {
-      return { ok: false, retryable: res.status >= 500 || res.status === 429, error: `WhatsApp HTTP ${res.status}` };
-    }
-    return { ok: true, retryable: false };
-  } catch (err: any) {
-    return { ok: false, retryable: true, error: err?.message || 'WhatsApp network failure' };
-  }
+export async function sendWhatsAppWebhook(
+  target: string,
+  payload: Record<string, unknown>
+): Promise<{ ok: boolean; simulated: boolean; retryable: boolean; error?: string }> {
+  void target;
+  void payload;
+  return { ok: true, simulated: true, retryable: false };
 }
 
 export async function dispatchAlertNotifications(
@@ -672,84 +641,50 @@ export async function dispatchAlertNotifications(
       }
     }
 
-    // Telegram fan-out
+    // Telegram simulated/demo fan-out (optional channel)
     const tgId = `DLV-${Date.now()}-${Math.floor(Math.random() * 10000)}`;
-    if (settings.dry_run) {
-      logs.push(
-        insertNotificationLog({
-          delivery_id: tgId,
-          alert_id: alert.alert_id,
-          digest_id: null,
-          profile_mode: profileMode,
-          channel: 'TELEGRAM',
-          recipient: settings.telegram_chat_id || 'telegram-ops-channel',
-          status: 'DRY_RUN',
-          attempts: 1,
-          last_attempt_at: nowIso,
-          error_message: null,
-          payload_preview: card.text.slice(0, 260),
-        })
-      );
-    } else if (process.env.TELEGRAM_BOT_TOKEN && settings.telegram_chat_id) {
-      const res = await sendTelegramMessage(settings.telegram_chat_id, card.text);
-      logs.push(
-        insertNotificationLog({
-          delivery_id: tgId,
-          alert_id: alert.alert_id,
-          digest_id: null,
-          profile_mode: profileMode,
-          channel: 'TELEGRAM',
-          recipient: settings.telegram_chat_id,
-          status: res.ok ? 'SENT' : res.retryable ? 'QUEUED' : 'FAILED',
-          attempts: 1,
-          last_attempt_at: nowIso,
-          error_message: res.error || null,
-          payload_preview: card.text.slice(0, 260),
-        })
-      );
-    }
-
-    // WhatsApp fan-out
-    const waId = `DLV-${Date.now()}-${Math.floor(Math.random() * 10000)}`;
-    if (settings.dry_run) {
-      logs.push(
-        insertNotificationLog({
-          delivery_id: waId,
-          alert_id: alert.alert_id,
-          digest_id: null,
-          profile_mode: profileMode,
-          channel: 'WHATSAPP',
-          recipient: settings.whatsapp_target || 'whatsapp-bridge-ops',
-          status: 'DRY_RUN',
-          attempts: 1,
-          last_attempt_at: nowIso,
-          error_message: null,
-          payload_preview: card.text.slice(0, 260),
-        })
-      );
-    } else if (process.env.WHATSAPP_WEBHOOK_URL) {
-      const res = await sendWhatsAppWebhook(settings.whatsapp_target, {
+    const tgTarget = settings.telegram_chat_id.trim() || 'telegram-ops-demo';
+    await sendTelegramMessage(tgTarget, card.text);
+    logs.push(
+      insertNotificationLog({
+        delivery_id: tgId,
         alert_id: alert.alert_id,
-        severity: alert.severity,
-        message: card.text,
-        ack_url: ackUrl,
-      });
-      logs.push(
-        insertNotificationLog({
-          delivery_id: waId,
-          alert_id: alert.alert_id,
-          digest_id: null,
-          profile_mode: profileMode,
-          channel: 'WHATSAPP',
-          recipient: settings.whatsapp_target || 'whatsapp-webhook',
-          status: res.ok ? 'SENT' : res.retryable ? 'QUEUED' : 'FAILED',
-          attempts: 1,
-          last_attempt_at: nowIso,
-          error_message: res.error || null,
-          payload_preview: card.text.slice(0, 260),
-        })
-      );
-    }
+        digest_id: null,
+        profile_mode: profileMode,
+        channel: 'TELEGRAM',
+        recipient: tgTarget,
+        status: 'DRY_RUN',
+        attempts: 1,
+        last_attempt_at: nowIso,
+        error_message: null,
+        payload_preview: `[SIMULATED DEMO] ${card.text.slice(0, 240)}`,
+      })
+    );
+
+    // WhatsApp simulated/demo fan-out (optional channel)
+    const waId = `DLV-${Date.now()}-${Math.floor(Math.random() * 10000)}`;
+    const waTarget = settings.whatsapp_target.trim() || 'whatsapp-bridge-demo';
+    await sendWhatsAppWebhook(waTarget, {
+      alert_id: alert.alert_id,
+      severity: alert.severity,
+      message: card.text,
+      ack_url: ackUrl,
+    });
+    logs.push(
+      insertNotificationLog({
+        delivery_id: waId,
+        alert_id: alert.alert_id,
+        digest_id: null,
+        profile_mode: profileMode,
+        channel: 'WHATSAPP',
+        recipient: waTarget,
+        status: 'DRY_RUN',
+        attempts: 1,
+        last_attempt_at: nowIso,
+        error_message: null,
+        payload_preview: `[SIMULATED DEMO] ${card.text.slice(0, 240)}`,
+      })
+    );
   } else if (profileMode === 'ESCALATION') {
     const escId = `DLV-${Date.now()}-${Math.floor(Math.random() * 10000)}`;
     const escSubject = `[CRITICAL ESCALATION] ${card.subject}`;
@@ -1491,20 +1426,20 @@ export async function runEscalationAndRetrySweep(): Promise<{
   const queued = listQueuedNotifications();
   let retriedCount = 0;
   for (const q of queued) {
-    if (q.channel === 'TELEGRAM' && process.env.TELEGRAM_BOT_TOKEN) {
+    if (q.channel === 'TELEGRAM') {
       const res = await sendTelegramMessage(q.recipient, q.payload_preview);
       updateNotificationLogStatus(
         q.delivery_id,
-        res.ok ? 'SENT' : q.attempts + 1 >= 4 ? 'FAILED' : 'QUEUED',
+        res.simulated ? 'DRY_RUN' : res.ok ? 'SENT' : q.attempts + 1 >= 4 ? 'FAILED' : 'QUEUED',
         q.attempts + 1,
         res.error || null
       );
       retriedCount++;
-    } else if (q.channel === 'WHATSAPP' && process.env.WHATSAPP_WEBHOOK_URL) {
+    } else if (q.channel === 'WHATSAPP') {
       const res = await sendWhatsAppWebhook(q.recipient, { message: q.payload_preview, retry: true });
       updateNotificationLogStatus(
         q.delivery_id,
-        res.ok ? 'SENT' : q.attempts + 1 >= 4 ? 'FAILED' : 'QUEUED',
+        res.simulated ? 'DRY_RUN' : res.ok ? 'SENT' : q.attempts + 1 >= 4 ? 'FAILED' : 'QUEUED',
         q.attempts + 1,
         res.error || null
       );

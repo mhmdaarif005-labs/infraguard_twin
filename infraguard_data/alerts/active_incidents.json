@@ -1,5 +1,5 @@
 {
-  "synced_at": "2026-12-08T09:29:56.553Z",
+  "synced_at": "2026-12-08T09:43:00.856Z",
   "total_active": 18,
   "critical_active": 9,
   "escalated_active": 18,
@@ -131,7 +131,7 @@
     {
       "alert_id": "ALT-58258-16",
       "created_at": "2026-12-08T05:42:36.777Z",
-      "updated_at": "2026-12-08T09:21:59.434Z",
+      "updated_at": "2026-12-08T09:41:31.150Z",
       "source_mode": "SIMULATION",
       "bridge_id": "BRG-GODAVARI-01",
       "zone_id": "Z3-MIDSPAN",
@@ -157,7 +157,7 @@
       ],
       "enrichment_source": "DETERMINISTIC",
       "escalation_due_at": "2026-12-08T06:42:38.258Z",
-      "escalated_at": "2026-12-08T09:21:59.434Z"
+      "escalated_at": "2026-12-08T09:41:31.150Z"
     },
     {
       "alert_id": "ALT-58453-29",
@@ -193,7 +193,7 @@
     {
       "alert_id": "ALT-60371-78",
       "created_at": "2026-12-08T05:42:36.777Z",
-      "updated_at": "2026-12-08T09:21:59.434Z",
+      "updated_at": "2026-12-08T09:41:31.150Z",
       "source_mode": "SIMULATION",
       "bridge_id": "BRG-GODAVARI-01",
       "zone_id": "Z3-MIDSPAN",
@@ -219,12 +219,12 @@
       ],
       "enrichment_source": "DETERMINISTIC",
       "escalation_due_at": "2026-12-08T06:42:40.371Z",
-      "escalated_at": "2026-12-08T09:21:59.434Z"
+      "escalated_at": "2026-12-08T09:41:31.150Z"
     },
     {
       "alert_id": "ALT-60470-52",
       "created_at": "2026-12-08T05:42:36.777Z",
-      "updated_at": "2026-12-08T09:21:59.434Z",
+      "updated_at": "2026-12-08T09:41:31.150Z",
       "source_mode": "SIMULATION",
       "bridge_id": "BRG-GODAVARI-01",
       "zone_id": "Z4-PYLON-WEST",
@@ -250,12 +250,12 @@
       ],
       "enrichment_source": "DETERMINISTIC",
       "escalation_due_at": "2026-12-08T06:42:40.470Z",
-      "escalated_at": "2026-12-08T09:21:59.434Z"
+      "escalated_at": "2026-12-08T09:41:31.150Z"
     },
     {
       "alert_id": "ALT-60663-85",
       "created_at": "2026-12-08T05:42:36.777Z",
-      "updated_at": "2026-12-08T09:21:59.434Z",
+      "updated_at": "2026-12-08T09:41:31.150Z",
       "source_mode": "SIMULATION",
       "bridge_id": "BRG-GODAVARI-01",
       "zone_id": "Z6-PIER-SOUTH",
@@ -279,7 +279,7 @@
       ],
       "enrichment_source": "DETERMINISTIC",
       "escalation_due_at": "2026-12-08T06:42:40.663Z",
-      "escalated_at": "2026-12-08T09:21:59.434Z"
+      "escalated_at": "2026-12-08T09:41:31.150Z"
     },
     {
       "alert_id": "ALT-53699-86",
@@ -315,7 +315,7 @@
     {
       "alert_id": "ALT-55147-23",
       "created_at": "2026-12-08T05:42:31.063Z",
-      "updated_at": "2026-12-08T09:21:59.434Z",
+      "updated_at": "2026-12-08T09:41:31.150Z",
       "source_mode": "SIMULATION",
       "bridge_id": "BRG-GODAVARI-01",
       "zone_id": "Z3-MIDSPAN",
@@ -341,7 +341,7 @@
       ],
       "enrichment_source": "DETERMINISTIC",
       "escalation_due_at": "2026-12-08T06:42:35.147Z",
-      "escalated_at": "2026-12-08T09:21:59.434Z"
+      "escalated_at": "2026-12-08T09:41:31.150Z"
     },
     {
       "alert_id": "ALT-55635-50",
