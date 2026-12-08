@@ -109,6 +109,9 @@ function formatGisError(err: any): string {
   if (type.includes('popup_closed')) {
     return 'Google sign-in was cancelled before it finished.';
   }
+  if (/has not completed the Google verification process|Access blocked/i.test(raw)) {
+    return 'Google is blocking this app: its consent screen is still in Testing mode and this account is not an approved test user. In Google Cloud Console, add this Google account under APIs & Services > OAuth consent screen > Test users, or publish the app. Then sign in again.';
+  }
   if (type.includes('access_denied')) {
     return 'Google denied the permission request. Accept the consent screen and try again; make sure this Google account is allowed to use the app.';
   }

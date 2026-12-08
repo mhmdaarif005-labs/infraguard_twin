@@ -30,6 +30,7 @@ import {
   listNotificationLogs,
   organizeAndCompactDatabase,
   updateRoutingSettings,
+  upsertGoogleUser,
 } from './server/db.ts';
 import { connectMqttBridge, getMqttStatus } from './server/mqttBridge.ts';
 import {
@@ -180,6 +181,7 @@ async function buildExpressApp(): Promise<express.Express> {
   const ingestLimiter = createRateLimiter(180, 60_000);
   const dispatchLimiter = createRateLimiter(30, 60_000);
   const exportLimiter = createRateLimiter(25, 60_000);
+  const authLimiter = createRateLimiter(20, 60_000);
 
   // Render health check & readiness endpoint
   app.get(['/api/health', '/healthz'], (_req: Request, res: Response) => {
@@ -797,6 +799,49 @@ async function buildExpressApp(): Promise<express.Express> {
       payload_preview: 'Browser Gmail OAuth pre-dispatch failure',
     });
     res.json({ ok: true, log });
+  });
+
+  app.post('/api/auth/session', authLimiter, async (req: Request, res: Response) => {
+    const accessToken = getBearerToken(req);
+    if (!accessToken) {
+      return res.status(401).json({ error: 'Missing Google access token.' });
+    }
+
+    try {
+      const googleRes = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
+        headers: { Authorization: `Bearer ${accessToken}` },
+        signal: AbortSignal.timeout(8000),
+      });
+      if (!googleRes.ok) {
+        return res.status(401).json({ error: 'Google sign-in could not be verified. Sign in again.' });
+      }
+      const profile = (await googleRes.json()) as {
+        sub?: string;
+        email?: string;
+        email_verified?: boolean;
+        name?: string;
+        picture?: string;
+      };
+      if (!profile?.email || typeof profile.email !== 'string') {
+        return res.status(400).json({ error: 'Google profile did not include an email address.' });
+      }
+
+      let user;
+      try {
+        user = upsertGoogleUser({
+          sub: profile.sub,
+          email: profile.email,
+          email_verified: Boolean(profile.email_verified),
+          name: profile.name,
+          picture: profile.picture,
+        });
+      } catch {
+        return res.status(500).json({ error: 'Could not save the account to the database.' });
+      }
+      return res.json({ user });
+    } catch {
+      return res.status(502).json({ error: 'Could not verify the Google sign-in. Please try again.' });
+    }
   });
 
   app.post('/api/notifications/digest', dispatchLimiter, async (req: Request, res: Response) => {

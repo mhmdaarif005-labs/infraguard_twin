@@ -1,4 +1,5 @@
 import Database from 'better-sqlite3';
+import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import type {
@@ -9,6 +10,8 @@ import type {
   AlertStatus,
   ComplianceReportRecord,
   DeliveryStatus,
+  GoogleProfile,
+  GoogleUserRecord,
   NotificationChannel,
   NotificationLogRecord,
   ProfileMode,
@@ -147,6 +150,32 @@ db.exec(`
     mqtt_topic TEXT NOT NULL DEFAULT 'infraguard/sensors',
     rain_adc_inverted INTEGER NOT NULL DEFAULT 1
   );
+
+  CREATE TABLE IF NOT EXISTS users (
+    id TEXT PRIMARY KEY,
+    google_sub TEXT UNIQUE,
+    email TEXT NOT NULL COLLATE NOCASE UNIQUE,
+    display_name TEXT,
+    photo_url TEXT,
+    email_verified INTEGER NOT NULL DEFAULT 0,
+    provider TEXT NOT NULL DEFAULT 'google',
+    created_at TEXT NOT NULL,
+    last_seen_at TEXT NOT NULL,
+    signin_count INTEGER NOT NULL DEFAULT 1
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_users_email ON users(email);
+  CREATE INDEX IF NOT EXISTS idx_users_google_sub ON users(google_sub);
+
+  CREATE TABLE IF NOT EXISTS signin_events (
+    event_id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    email TEXT NOT NULL,
+    provider TEXT NOT NULL DEFAULT 'google',
+    signed_in_at TEXT NOT NULL
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_signin_events_user ON signin_events(user_id, signed_in_at DESC);
 
   CREATE TABLE IF NOT EXISTS vehicle_routing_rules (
     bridge_id TEXT PRIMARY KEY,
@@ -569,6 +598,113 @@ export function getRoutingSettings(): RoutingSettings {
     mqtt_connected: false,
     rain_adc_inverted: Boolean(row.rain_adc_inverted),
   };
+}
+
+interface GoogleUserRow {
+  id: string;
+  google_sub: string | null;
+  email: string;
+  display_name: string | null;
+  photo_url: string | null;
+  email_verified: number;
+  provider: string;
+  created_at: string;
+  last_seen_at: string;
+  signin_count: number;
+}
+
+function mapGoogleUserRow(row: GoogleUserRow): GoogleUserRecord {
+  return {
+    id: row.id,
+    google_sub: row.google_sub || null,
+    email: row.email,
+    display_name: row.display_name || null,
+    photo_url: row.photo_url || null,
+    email_verified: Boolean(row.email_verified),
+    provider: row.provider,
+    created_at: row.created_at,
+    last_seen_at: row.last_seen_at,
+    signin_count: row.signin_count,
+  };
+}
+
+/**
+ * Upsert a Google identity and append a sign-in event.
+ *
+ * The Google access token is verified by the caller before this runs; only the
+ * verified profile fields are persisted. The token itself is never stored.
+ */
+export function upsertGoogleUser(profile: GoogleProfile): GoogleUserRecord {
+  const email = String(profile.email || '').trim().toLowerCase();
+  if (!email || !email.includes('@')) {
+    throw new Error('Google profile is missing a valid email address.');
+  }
+  const googleSub = profile.sub ? String(profile.sub).trim() || null : null;
+  const displayName = profile.name?.trim() || null;
+  const photoUrl = profile.picture?.trim() || null;
+  const emailVerified = profile.email_verified ? 1 : 0;
+  const now = new Date().toISOString();
+
+  const write = db.transaction((): GoogleUserRecord => {
+    const bySub = googleSub
+      ? (db.prepare('SELECT * FROM users WHERE google_sub = ?').get(googleSub) as GoogleUserRow | undefined)
+      : undefined;
+    const byEmail = db.prepare('SELECT * FROM users WHERE email = ?').get(email) as GoogleUserRow | undefined;
+    const existing = bySub || byEmail;
+
+    let user: GoogleUserRecord;
+    if (existing) {
+      db.prepare(`
+        UPDATE users SET
+          google_sub = COALESCE(google_sub, @googleSub),
+          email = @email,
+          display_name = @displayName,
+          photo_url = @photoUrl,
+          email_verified = @emailVerified,
+          last_seen_at = @now,
+          signin_count = signin_count + 1
+        WHERE id = @id
+      `).run({
+        id: existing.id,
+        googleSub,
+        email,
+        displayName,
+        photoUrl,
+        emailVerified,
+        now,
+      });
+      user = mapGoogleUserRow(db.prepare('SELECT * FROM users WHERE id = ?').get(existing.id) as GoogleUserRow);
+    } else {
+      const id = googleSub || email;
+      db.prepare(`
+        INSERT INTO users
+          (id, google_sub, email, display_name, photo_url, email_verified, provider, created_at, last_seen_at, signin_count)
+        VALUES
+          (@id, @googleSub, @email, @displayName, @photoUrl, @emailVerified, 'google', @now, @now, 1)
+      `).run({ id, googleSub, email, displayName, photoUrl, emailVerified, now });
+      user = {
+        id,
+        google_sub: googleSub,
+        email,
+        display_name: displayName,
+        photo_url: photoUrl,
+        email_verified: Boolean(emailVerified),
+        provider: 'google',
+        created_at: now,
+        last_seen_at: now,
+        signin_count: 1,
+      };
+    }
+
+    db.prepare(`
+      INSERT INTO signin_events (event_id, user_id, email, provider, signed_in_at)
+      VALUES (@eventId, @userId, @email, 'google', @now)
+    `).run({ eventId: crypto.randomUUID(), userId: user.id, email: user.email, now });
+
+    return user;
+  });
+
+  return write();
 }
 
 export function updateRoutingSettings(patch: Partial<RoutingSettings>): RoutingSettings {
@@ -1163,6 +1299,8 @@ export function getDatabaseOrganizationSummary() {
     acknowledgments_rows: countTable('acknowledgments'),
     notifications_rows: countTable('notification_logs'),
     reports_rows: countTable('compliance_reports'),
+    users_rows: countTable('users'),
+    signin_events_rows: countTable('signin_events'),
     routing_rules_rows: countTable('vehicle_routing_rules'),
   };
 }

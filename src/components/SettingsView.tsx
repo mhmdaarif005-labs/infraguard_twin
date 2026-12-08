@@ -17,7 +17,7 @@ import {
 import { usePreferencesStore } from '../store/preferencesStore';
 import { DEFAULT_GMAIL_RECIPIENT } from '../lib/settingsDefaults';
 import { useTwinStore } from '../store/twinStore';
-import { BridgeMaterialMode, CameraProjection, HeatmapMode, RoutingSettings } from '../types/infraguard';
+import { BridgeMaterialMode, CameraProjection, GoogleUserRecord, HeatmapMode, RoutingSettings } from '../types/infraguard';
 import { ConnectionHealthMatrix } from './ConnectionHealthMatrix';
 import { GmailWorkspacePanel } from './GmailWorkspacePanel';
 
@@ -29,6 +29,9 @@ interface SettingsViewProps {
   onResetDemo: () => Promise<void>;
   gmailUser: User | null;
   gmailTokenActive: boolean;
+  gmailDbUser: GoogleUserRecord | null;
+  gmailDbError: string | null;
+  gmailDbSaving: boolean;
   onSignInGmail: (fullAccess?: boolean) => Promise<{ token?: string | null; error?: string } | void>;
   onSignOutGmail: () => Promise<void>;
   onSendRealtimeEmail: (alertId?: string, recipientOverride?: string) => Promise<void>;
@@ -54,6 +57,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onResetDemo,
   gmailUser,
   gmailTokenActive,
+  gmailDbUser,
+  gmailDbError,
+  gmailDbSaving,
   onSignInGmail,
   onSignOutGmail,
   onSendRealtimeEmail,
@@ -666,6 +672,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
                 Sign in with Google to authorize live Gmail delivery for CRITICAL alarm cards and scheduled compliance digests.
               </p>
+              <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                Database: {gmailDbUser ? 'saved' : gmailDbError ? 'not saved' : 'waiting for sign-in'}
+              </div>
 
               {gmailTokenActive ? (
                 <div className="space-y-3">
@@ -685,6 +694,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     >
                       Sign out
                     </button>
+                  </div>
+                  <div className="flex items-start gap-2 rounded-lg bg-slate-50 dark:bg-slate-950/50 px-3 py-2 text-[11px] leading-relaxed text-slate-600 dark:text-slate-400">
+                    <Database className="w-3.5 h-3.5 mt-0.5 shrink-0" />
+                    <span>
+                      {gmailDbSaving
+                        ? 'Saving account to database…'
+                        : gmailDbUser
+                          ? `Database: saved · ${gmailDbUser.signin_count} sign-in${gmailDbUser.signin_count === 1 ? '' : 's'} · last seen ${new Date(gmailDbUser.last_seen_at).toLocaleString()}`
+                          : `Database: not saved${gmailDbError ? ` — ${gmailDbError}` : ''}`}
+                    </span>
                   </div>
                   <button
                     type="button"

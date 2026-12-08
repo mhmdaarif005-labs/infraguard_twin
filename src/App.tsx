@@ -44,6 +44,7 @@ import {
   AlertRecord,
   BridgeModel,
   ComplianceReportRecord,
+  GoogleUserRecord,
   NavView,
   NotificationLogRecord,
   ReportFormat,
@@ -172,6 +173,9 @@ export default function App() {
   const [gmailUser, setGmailUser] = useState<User | null>(null);
   const [gmailTokenActive, setGmailTokenActive] = useState(false);
   const [gmailAuthError, setGmailAuthError] = useState<string | null>(null);
+  const [gmailDbUser, setGmailDbUser] = useState<GoogleUserRecord | null>(null);
+  const [gmailDbError, setGmailDbError] = useState<string | null>(null);
+  const [gmailDbSaving, setGmailDbSaving] = useState(false);
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', darkMode);
@@ -678,7 +682,41 @@ export default function App() {
       settings?.gmail_recipients.find((r) => r.trim().length > 0 && !r.includes('@infraguard.local'))?.trim() ||
       DEFAULT_GMAIL_RECIPIENT;
 
-    const handleSignInGmail = async (fullAccess = false): Promise<{ token: string | null; error?: string }> => {
+  const persistGmailUser = async (
+    accessToken: string
+  ): Promise<{ user: GoogleUserRecord | null; error: string | null }> => {
+    setGmailDbSaving(true);
+    setGmailDbError(null);
+    try {
+      const res = await fetch('/api/auth/session', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${accessToken}`,
+        },
+        body: JSON.stringify({}),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data?.error || 'Could not save the account to the database.');
+      }
+      const user = data?.user as GoogleUserRecord | undefined;
+      if (!user?.email) {
+        throw new Error('The database did not return the signed-in account.');
+      }
+      setGmailDbUser(user);
+      setGmailDbError(null);
+      return { user, error: null };
+    } catch (err: any) {
+      setGmailDbUser(null);
+      setGmailDbError(err?.message || 'Could not save the account to the database.');
+      return { user: null, error: err?.message || 'Could not save the account to the database.' };
+    } finally {
+      setGmailDbSaving(false);
+    }
+  };
+
+  const handleSignInGmail = async (fullAccess = false): Promise<{ token: string | null; error?: string }> => {
       setGmailAuthError(null);
       const hint = gmailUser?.email || undefined;
       try {
@@ -698,7 +736,14 @@ export default function App() {
             ],
           });
         }
-        showToast(`Connected Gmail dispatch${emailAddr ? ` for ${emailAddr}` : ''} → ${configuredRecipient}`);
+        const dbResult = await persistGmailUser(res.accessToken);
+        if (dbResult.user) {
+          showToast(`Gmail connected for ${emailAddr || dbResult.user.email}. Account saved to database.`);
+        } else {
+          showToast(
+            `Gmail connected for ${emailAddr || 'your account'}, but it was not saved to the database: ${dbResult.error || 'unknown error'}`
+          );
+        }
         return { token: res.accessToken };
       } catch (err: any) {
         const msg = err?.message || 'Google sign-in cancelled or failed.';
@@ -718,6 +763,8 @@ export default function App() {
     await signOutGmail();
     setGmailUser(null);
     setGmailTokenActive(false);
+    setGmailDbUser(null);
+    setGmailDbError(null);
     showToast('Signed out of Gmail dispatch session.');
   };
 
@@ -1395,6 +1442,9 @@ export default function App() {
               onResetDemo={handleResetDemo}
               gmailUser={gmailUser}
               gmailTokenActive={gmailTokenActive}
+              gmailDbUser={gmailDbUser}
+              gmailDbError={gmailDbError}
+              gmailDbSaving={gmailDbSaving}
               onSignInGmail={(fullAccess) => handleSignInGmail(Boolean(fullAccess))}
               onSignOutGmail={handleSignOutGmail}
               onSendRealtimeEmail={handleSendRealtimeEmail}

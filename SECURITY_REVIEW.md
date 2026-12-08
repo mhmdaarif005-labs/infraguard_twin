@@ -103,6 +103,12 @@ The app no longer needs Firebase Auth, but it does need the Google OAuth client 
    `gmail.send`, `userinfo.email`, `userinfo.profile`. The mailbox panel additionally needs
    `gmail.metadata`, `gmail.modify`, `gmail.compose`, and `gmail.labels`. If the app is in Testing
    mode, add your Google account as a test user.
+
+The current blocker is Google's Testing-mode consent screen: for an account that is not on the
+test-user list, Google shows "Access blocked ... has not completed the Google verification process"
+(Error 403). That is a Console setting, not an app bug. Add the account under Test users for quick
+access, or publish the app. Publishing may require Google verification for the restricted
+`gmail.send` scope before all accounts can use it.
 4. If you still use Firebase Auth anywhere else, add `infraguard-twin.onrender.com` under
    Firebase Console > Authentication > Settings > Authorized domains. This app no longer calls it.
 
@@ -118,6 +124,15 @@ Fixed or hardened:
 - Removed the hardcoded personal email.
 - Global API rate limiting, `Cache-Control: no-store`, HSTS, and reduced health-data exposure.
 - Existing parameterized SQL, HMAC ack tokens, origin checks, and outbound-webhook private-IP blocking were reviewed and are sound for their intended use.
+
+### Account storage (this pass)
+
+- `POST /api/auth/session` accepts only a Google access token in the `Authorization: Bearer` header, verifies it server-side with Google's userinfo endpoint, and upserts a `users` row plus a `signin_events` row in SQLite. The token is never stored or logged.
+- Stored fields are minimal: normalized lowercase email, Google `sub`, display name, photo URL, email-verified flag, provider, created/last-seen timestamps, and sign-in count. No IP, user agent, or additional Gmail profile data.
+- The endpoint is rate-limited to 20 requests/minute per IP and returns generic errors. It does not expose a user directory; missing or invalid tokens return 401 without revealing whether an account exists.
+- `users.email` is `COLLATE NOCASE UNIQUE`; the upsert keys on Google `sub` first, then normalized email, so repeat sign-ins increment `signin_count` and append an event instead of creating duplicates.
+- The Gmail access token remains in browser memory only. A page reload signs the user out; the app deliberately does not persist the token in localStorage, a cookie, or the database. Account details persist; the bearer credential does not.
+- Residual risk: this records identity, not an authenticated server-side session. The existing unauthenticated `/api` routes remain open (see above). If real sessions are added later, use HttpOnly/Secure/SameSite cookies and CSRF protection; never store the Gmail token in a cookie.
 
 Still a deployment decision (not silently changed, because it would alter the hardware/demo flow):
 - **Most `/api` routes have no authentication.** The app is currently an open dashboard. The live email
@@ -141,6 +156,8 @@ Still a deployment decision (not silently changed, because it would alter the ha
 - `src/App.tsx`
 - `src/components/SettingsView.tsx`
 - `src/components/GmailWorkspacePanel.tsx`
+- `src/types/infraguard.ts`
+- `SECURITY_REVIEW.md`
 - `package.json`
 - `package-lock.json` (new)
 - `server.ts`

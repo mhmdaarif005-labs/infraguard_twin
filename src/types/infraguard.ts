@@ -164,6 +164,27 @@ export interface ComplianceReportRecord {
   certified: boolean;
 }
 
+export interface GoogleProfile {
+  sub?: string;
+  email: string;
+  email_verified?: boolean;
+  name?: string;
+  picture?: string;
+}
+
+export interface GoogleUserRecord {
+  id: string;
+  google_sub: string | null;
+  email: string;
+  display_name: string | null;
+  photo_url: string | null;
+  email_verified: boolean;
+  provider: string;
+  created_at: string;
+  last_seen_at: string;
+  signin_count: number;
+}
+
 export interface RoutingSettings {
   dry_run: boolean;
   gmail_recipients: [string, string, string];
