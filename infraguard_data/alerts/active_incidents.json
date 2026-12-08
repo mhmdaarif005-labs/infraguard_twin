@@ -1,8 +1,8 @@
 {
-  "synced_at": "2026-12-08T06:15:06.346Z",
+  "synced_at": "2026-12-08T09:29:56.553Z",
   "total_active": 18,
   "critical_active": 9,
-  "escalated_active": 13,
+  "escalated_active": 18,
   "incidents": [
     {
       "alert_id": "ALT-60786-37",
@@ -131,7 +131,7 @@
     {
       "alert_id": "ALT-58258-16",
       "created_at": "2026-12-08T05:42:36.777Z",
-      "updated_at": "2026-12-08T05:42:36.777Z",
+      "updated_at": "2026-12-08T09:21:59.434Z",
       "source_mode": "SIMULATION",
       "bridge_id": "BRG-GODAVARI-01",
       "zone_id": "Z3-MIDSPAN",
@@ -141,7 +141,7 @@
       "value_display": "2.1 m/s²",
       "threshold_display": "> 1.8 m/s²",
       "health_score": 79,
-      "status": "UNACKNOWLEDGED",
+      "status": "ESCALATED",
       "dedupe_key": "SIMULATION:BRG-GODAVARI-01:SEN-04",
       "occurrence_count": 1,
       "root_cause": "Braking or resonant multi-axle freight loading induced longitudinal deck oscillation exceeding nominal structural damping.",
@@ -157,7 +157,7 @@
       ],
       "enrichment_source": "DETERMINISTIC",
       "escalation_due_at": "2026-12-08T06:42:38.258Z",
-      "escalated_at": null
+      "escalated_at": "2026-12-08T09:21:59.434Z"
     },
     {
       "alert_id": "ALT-58453-29",
@@ -193,7 +193,7 @@
     {
       "alert_id": "ALT-60371-78",
       "created_at": "2026-12-08T05:42:36.777Z",
-      "updated_at": "2026-12-08T05:42:36.777Z",
+      "updated_at": "2026-12-08T09:21:59.434Z",
       "source_mode": "SIMULATION",
       "bridge_id": "BRG-GODAVARI-01",
       "zone_id": "Z3-MIDSPAN",
@@ -203,7 +203,7 @@
       "value_display": "3.65 m/s²",
       "threshold_display": "> 2.2 m/s²",
       "health_score": 73,
-      "status": "UNACKNOWLEDGED",
+      "status": "ESCALATED",
       "dedupe_key": "SIMULATION:BRG-GODAVARI-01:SEN-06",
       "occurrence_count": 1,
       "root_cause": "High-amplitude vertical acceleration recorded on center box girder, consistent with overweight dynamic axle impact.",
@@ -219,12 +219,12 @@
       ],
       "enrichment_source": "DETERMINISTIC",
       "escalation_due_at": "2026-12-08T06:42:40.371Z",
-      "escalated_at": null
+      "escalated_at": "2026-12-08T09:21:59.434Z"
     },
     {
       "alert_id": "ALT-60470-52",
       "created_at": "2026-12-08T05:42:36.777Z",
-      "updated_at": "2026-12-08T05:42:36.777Z",
+      "updated_at": "2026-12-08T09:21:59.434Z",
       "source_mode": "SIMULATION",
       "bridge_id": "BRG-GODAVARI-01",
       "zone_id": "Z4-PYLON-WEST",
@@ -234,7 +234,7 @@
       "value_display": "4480 kN",
       "threshold_display": "> 4200 kN",
       "health_score": 76,
-      "status": "UNACKNOWLEDGED",
+      "status": "ESCALATED",
       "dedupe_key": "SIMULATION:BRG-GODAVARI-01:SEN-07",
       "occurrence_count": 1,
       "root_cause": "Stay cable axial load exceeded nominal dead+live design threshold due to concentrated heavy deck loading.",
@@ -250,12 +250,12 @@
       ],
       "enrichment_source": "DETERMINISTIC",
       "escalation_due_at": "2026-12-08T06:42:40.470Z",
-      "escalated_at": null
+      "escalated_at": "2026-12-08T09:21:59.434Z"
     },
     {
       "alert_id": "ALT-60663-85",
       "created_at": "2026-12-08T05:42:36.777Z",
-      "updated_at": "2026-12-08T05:42:36.777Z",
+      "updated_at": "2026-12-08T09:21:59.434Z",
       "source_mode": "SIMULATION",
       "bridge_id": "BRG-GODAVARI-01",
       "zone_id": "Z6-PIER-SOUTH",
@@ -265,7 +265,7 @@
       "value_display": "1.48 deg",
       "threshold_display": "> 0.85 deg",
       "health_score": 73,
-      "status": "UNACKNOWLEDGED",
+      "status": "ESCALATED",
       "dedupe_key": "SIMULATION:BRG-GODAVARI-01:SEN-09",
       "occurrence_count": 1,
       "root_cause": "Pier inclinometer detected angular drift beyond baseline tolerance, signaling potential foundation scour or hydraulic thrust.",
@@ -279,7 +279,7 @@
       ],
       "enrichment_source": "DETERMINISTIC",
       "escalation_due_at": "2026-12-08T06:42:40.663Z",
-      "escalated_at": null
+      "escalated_at": "2026-12-08T09:21:59.434Z"
     },
     {
       "alert_id": "ALT-53699-86",
@@ -315,7 +315,7 @@
     {
       "alert_id": "ALT-55147-23",
       "created_at": "2026-12-08T05:42:31.063Z",
-      "updated_at": "2026-12-08T05:42:31.063Z",
+      "updated_at": "2026-12-08T09:21:59.434Z",
       "source_mode": "SIMULATION",
       "bridge_id": "BRG-GODAVARI-01",
       "zone_id": "Z3-MIDSPAN",
@@ -325,7 +325,7 @@
       "value_display": "2.12 m/s²",
       "threshold_display": "> 1.5 m/s²",
       "health_score": 76,
-      "status": "UNACKNOWLEDGED",
+      "status": "ESCALATED",
       "dedupe_key": "SIMULATION:BRG-GODAVARI-01:SEN-05",
       "occurrence_count": 1,
       "root_cause": "Crosswind buffeting or eccentric lateral vehicle loading elevated transverse deck acceleration.",
@@ -341,7 +341,7 @@
       ],
       "enrichment_source": "DETERMINISTIC",
       "escalation_due_at": "2026-12-08T06:42:35.147Z",
-      "escalated_at": null
+      "escalated_at": "2026-12-08T09:21:59.434Z"
     },
     {
       "alert_id": "ALT-55635-50",

@@ -1,4 +1,4 @@
-import mqtt, { MqttClient } from 'mqtt';
+import mqtt, { type MqttClient } from 'mqtt';
 import { getRoutingSettings } from './db.ts';
 import { runIngestionPipeline } from './pipeline.ts';
 

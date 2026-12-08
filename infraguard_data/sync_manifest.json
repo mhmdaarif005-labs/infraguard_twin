@@ -1,14 +1,14 @@
 {
   "root_folder": "infraguard_data",
   "root_path": "/app/applet/infraguard_data",
-  "last_synced_at": "2026-12-08T06:15:06.355Z",
+  "last_synced_at": "2026-12-08T09:29:56.574Z",
   "total_files": 14,
-  "total_bytes": 142723,
+  "total_bytes": 127455,
   "db_summary": {
     "telemetry_rows": 351,
     "alerts_rows": 19,
     "acknowledgments_rows": 1,
-    "notifications_rows": 32,
+    "notifications_rows": 37,
     "reports_rows": 3,
     "routing_rules_rows": 3
   },
@@ -16,85 +16,85 @@
     {
       "relative_path": "alerts/acknowledgment_ledger.json",
       "size_bytes": 615,
-      "updated_at": "2026-12-08T06:15:06.350Z",
+      "updated_at": "2026-12-08T09:29:56.559Z",
       "category": "alerts"
     },
     {
       "relative_path": "alerts/active_incidents.json",
-      "size_bytes": 26610,
-      "updated_at": "2026-12-08T06:15:06.350Z",
+      "size_bytes": 26695,
+      "updated_at": "2026-12-08T09:29:56.559Z",
       "category": "alerts"
     },
     {
       "relative_path": "alerts/notification_deliveries.json",
-      "size_bytes": 21667,
-      "updated_at": "2026-12-08T06:15:06.350Z",
+      "size_bytes": 25658,
+      "updated_at": "2026-12-08T09:29:56.560Z",
       "category": "alerts"
     },
     {
       "relative_path": "bridges/BRG-COASTAL-02/live_telemetry.json",
       "size_bytes": 3525,
-      "updated_at": "2026-12-08T06:15:06.352Z",
+      "updated_at": "2026-12-08T09:29:56.561Z",
       "category": "bridges"
     },
     {
       "relative_path": "bridges/BRG-COASTAL-02/sensor_history.ndjson",
-      "size_bytes": 30456,
-      "updated_at": "2026-12-08T05:57:02.713Z",
+      "size_bytes": 15908,
+      "updated_at": "2026-12-08T08:39:36.471Z",
       "category": "bridges"
     },
     {
       "relative_path": "bridges/BRG-COASTAL-02/vehicle_routing_state.json",
       "size_bytes": 574,
-      "updated_at": "2026-12-08T06:15:06.353Z",
+      "updated_at": "2026-12-08T09:29:56.562Z",
       "category": "bridges"
     },
     {
       "relative_path": "bridges/BRG-GODAVARI-01/live_telemetry.json",
       "size_bytes": 3557,
-      "updated_at": "2026-12-08T06:15:06.351Z",
+      "updated_at": "2026-12-08T09:29:56.561Z",
       "category": "bridges"
     },
     {
       "relative_path": "bridges/BRG-GODAVARI-01/sensor_history.ndjson",
       "size_bytes": 26317,
-      "updated_at": "2026-12-08T06:12:01.194Z",
+      "updated_at": "2026-12-08T09:21:26.977Z",
       "category": "bridges"
     },
     {
       "relative_path": "bridges/BRG-GODAVARI-01/vehicle_routing_state.json",
       "size_bytes": 581,
-      "updated_at": "2026-12-08T06:15:06.351Z",
+      "updated_at": "2026-12-08T09:29:56.561Z",
       "category": "bridges"
     },
     {
       "relative_path": "bridges/BRG-RAIL-03/live_telemetry.json",
       "size_bytes": 3446,
-      "updated_at": "2026-12-08T06:15:06.353Z",
+      "updated_at": "2026-12-08T09:29:56.562Z",
       "category": "bridges"
     },
     {
       "relative_path": "bridges/BRG-RAIL-03/sensor_history.ndjson",
-      "size_bytes": 20479,
-      "updated_at": "2026-12-08T05:56:35.552Z",
+      "size_bytes": 15683,
+      "updated_at": "2026-12-08T08:39:36.472Z",
       "category": "bridges"
     },
     {
       "relative_path": "bridges/BRG-RAIL-03/vehicle_routing_state.json",
       "size_bytes": 571,
-      "updated_at": "2026-12-08T06:15:06.353Z",
+      "updated_at": "2026-12-08T09:29:56.562Z",
       "category": "bridges"
     },
     {
       "relative_path": "database/organized_summary.json",
       "size_bytes": 1413,
-      "updated_at": "2026-12-08T06:15:06.350Z",
+      "updated_at": "2026-12-08T09:29:56.559Z",
       "category": "database"
     },
     {
       "relative_path": "sync_manifest.json",
       "size_bytes": 2912,
-      "updated_at": "2026-12-08T06:15:06.335Z",
+      "updated_at": "2026-12-08T09:21:59.456Z",
       "category": "database"
     }
   ]

@@ -1,8 +1,8 @@
 import 'dotenv/config';
 import crypto from 'crypto';
-import express, { NextFunction, Request, Response } from 'express';
+import express, { type NextFunction, type Request, type Response } from 'express';
 import path from 'path';
-import { createServer as createViteServer } from 'vite';
+import { fileURLToPath } from 'url';
 import {
   BRIDGE_MODELS,
   POSTGRES_COMPATIBLE_SCHEMA_SQL,
@@ -58,7 +58,7 @@ import {
   readSyncedFile,
   syncAllWorkspaceData,
 } from './server/syncRoot.ts';
-import {
+import type {
   AckChannel,
   AlertStatus,
   ProfileMode,
@@ -140,7 +140,16 @@ function createRateLimiter(maxPerWindow: number, windowMs = 60_000) {
   };
 }
 
-async function startServer() {
+let cachedAppPromise: Promise<express.Express> | null = null;
+
+export function createApp(): Promise<express.Express> {
+  if (!cachedAppPromise) {
+    cachedAppPromise = buildExpressApp();
+  }
+  return cachedAppPromise;
+}
+
+async function buildExpressApp(): Promise<express.Express> {
   const app = express();
   app.disable('x-powered-by');
   app.use((_req: Request, res: Response, next: NextFunction) => {
@@ -1049,40 +1058,60 @@ async function startServer() {
     res.json({ mqtt_status: status });
   });
 
-  // Periodic SLA escalation & retry queue check every 30s
-  setInterval(() => {
-    runEscalationAndRetrySweep().catch(() => {});
-  }, 30_000);
+  const isVercel = Boolean(process.env.VERCEL);
 
-  // Auto-connect MQTT if configured in env/settings
+  // Periodic SLA escalation & retry queue check every 30s (standalone server only)
+  if (!isVercel) {
+    setInterval(() => {
+      runEscalationAndRetrySweep().catch(() => {});
+    }, 30_000);
+  }
+
+  // Auto-connect MQTT if configured in env/settings (skip long-lived socket on serverless)
   const initialSettings = getRoutingSettings();
-  if (initialSettings.mqtt_broker_url) {
+  if (!isVercel && initialSettings.mqtt_broker_url) {
     connectMqttBridge(initialSettings.mqtt_broker_url, initialSettings.mqtt_topic);
   }
 
   // Initial sync of organized database & sensor files into infraguard_data/
   syncAllWorkspaceData();
 
-  // Mount Vite middleware in dev, or static dist in production
+  // Mount Vite middleware in dev, or static dist in standalone production
   const isProd = process.env.NODE_ENV === 'production';
-  if (!isProd) {
-    const vite = await createViteServer({
-      server: { middlewareMode: true },
-      appType: 'spa',
-    });
-    app.use(vite.middlewares);
-  } else {
-    const distDir = path.resolve(process.cwd(), 'dist');
-    app.use(express.static(distDir));
-    app.get('*', (_req, res) => {
-      res.sendFile(path.join(distDir, 'index.html'));
-    });
+  if (!isVercel) {
+    if (!isProd) {
+      const { createServer: createViteServer } = await import('vite');
+      const vite = await createViteServer({
+        server: { middlewareMode: true },
+        appType: 'spa',
+      });
+      app.use(vite.middlewares);
+    } else {
+      const distDir = path.resolve(process.cwd(), 'dist');
+      app.use(express.static(distDir));
+      app.get('*', (_req, res) => {
+        res.sendFile(path.join(distDir, 'index.html'));
+      });
+    }
   }
 
-  const PORT = Number(process.env.PORT) || 3000;
-  app.listen(PORT, '0.0.0.0', () => {
-    console.log(`InfraGuard full-stack server running on http://0.0.0.0:${PORT}`);
-  });
+  return app;
 }
 
-startServer();
+const isMainModule = Boolean(
+  process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)
+);
+
+if (isMainModule && !process.env.VERCEL) {
+  createApp()
+    .then((app) => {
+      const PORT = Number(process.env.PORT) || 3000;
+      app.listen(PORT, '0.0.0.0', () => {
+        console.log(`InfraGuard full-stack server running on http://0.0.0.0:${PORT}`);
+      });
+    })
+    .catch((err) => {
+      console.error('Failed to start InfraGuard server:', err);
+      process.exit(1);
+    });
+}

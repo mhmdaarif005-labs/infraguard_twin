@@ -17,7 +17,9 @@ import {
 import type { SyncManifest, SyncRootFileInfo, TelemetryReading } from '../src/types/infraguard.ts';
 
 export const SYNC_ROOT_NAME = 'infraguard_data';
-export const SYNC_ROOT_DIR = path.resolve(process.cwd(), SYNC_ROOT_NAME);
+export const SYNC_ROOT_DIR = process.env.VERCEL
+  ? path.join('/tmp', SYNC_ROOT_NAME)
+  : path.resolve(process.cwd(), SYNC_ROOT_NAME);
 
 function ensureDir(dirPath: string) {
   if (!fs.existsSync(dirPath)) {

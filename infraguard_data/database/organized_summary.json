@@ -1,11 +1,11 @@
 {
-  "synced_at": "2026-12-08T06:15:06.346Z",
+  "synced_at": "2026-12-08T09:29:56.553Z",
   "sqlite_file": "data/infraguard.db",
   "table_counts": {
     "telemetry_rows": 351,
     "alerts_rows": 19,
     "acknowledgments_rows": 1,
-    "notifications_rows": 32,
+    "notifications_rows": 37,
     "reports_rows": 3,
     "routing_rules_rows": 3
   },
@@ -16,7 +16,7 @@
     "info_count": 0,
     "unacknowledged_count": 18,
     "acknowledged_count": 1,
-    "escalated_count": 13,
+    "escalated_count": 18,
     "acknowledged_pct": 5.3,
     "avg_response_seconds": 184
   },

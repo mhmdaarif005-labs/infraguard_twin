@@ -18,6 +18,7 @@ import { usePreferencesStore } from '../store/preferencesStore';
 import { useTwinStore } from '../store/twinStore';
 import { BridgeMaterialMode, CameraProjection, HeatmapMode, RoutingSettings } from '../types/infraguard';
 import { ConnectionHealthMatrix } from './ConnectionHealthMatrix';
+import { GmailWorkspacePanel } from './GmailWorkspacePanel';
 
 interface SettingsViewProps {
   darkMode: boolean;
@@ -31,6 +32,7 @@ interface SettingsViewProps {
   onSignOutGmail: () => Promise<void>;
   onSendRealtimeEmail: (alertId?: string, recipientOverride?: string) => Promise<void>;
   gmailAuthError: string | null;
+  onNotify?: (msg: string) => void;
 }
 
 type SettingsTab = 'simulation' | 'rendering' | 'telemetry' | 'connections' | 'interface';
@@ -55,6 +57,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onSignOutGmail,
   onSendRealtimeEmail,
   gmailAuthError,
+  onNotify,
 }) => {
   const [activeTab, setActiveTab] = useState<SettingsTab>('simulation');
   const [form, setForm] = useState<RoutingSettings>(settings);
@@ -64,6 +67,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   const [saving, setSaving] = useState(false);
   const [sendingTestEmail, setSendingTestEmail] = useState(false);
+  const [confirmRealtimeEmailTarget, setConfirmRealtimeEmailTarget] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [schemaSql, setSchemaSql] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -594,9 +598,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             mqttBrokerUrl={form.mqtt_broker_url}
             mqttTopic={form.mqtt_topic}
             onSignInGmail={onSignInGmail}
-            onSendRealtimeEmail={() =>
-              onSendRealtimeEmail(undefined, form.gmail_recipients[0] || gmailUser?.email || 'mhmdaarif005@gmail.com')
-            }
+            onSendRealtimeEmail={async () => {
+              setConfirmRealtimeEmailTarget(
+                form.gmail_recipients[0] || gmailUser?.email || 'mhmdaarif005@gmail.com'
+              );
+            }}
           />
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
@@ -682,17 +688,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   <button
                     type="button"
                     disabled={sendingTestEmail}
-                    onClick={async () => {
-                      setSendingTestEmail(true);
-                      try {
-                        await onSendRealtimeEmail(
-                          undefined,
-                          form.gmail_recipients[0] || gmailUser?.email || 'mhmdaarif005@gmail.com'
-                        );
-                      } finally {
-                        setSendingTestEmail(false);
-                      }
-                    }}
+                    onClick={() =>
+                      setConfirmRealtimeEmailTarget(
+                        form.gmail_recipients[0] || gmailUser?.email || 'mhmdaarif005@gmail.com'
+                      )
+                    }
                     className="w-full flex items-center justify-center gap-2 px-4 py-2 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
                   >
                     <Mail className="w-3.5 h-3.5" />
@@ -706,27 +706,25 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   <button
                     type="button"
                     onClick={onSignInGmail}
-                    className="inline-flex items-center gap-3 px-4 py-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 hover:bg-slate-50 dark:hover:bg-slate-800 text-sm font-medium text-slate-800 dark:text-slate-100 shadow-xs cursor-pointer"
+                    className="gsi-material-button inline-flex items-center gap-3 px-4 py-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 hover:bg-slate-50 dark:hover:bg-slate-800 text-sm font-medium text-slate-800 dark:text-slate-100 shadow-xs cursor-pointer"
                   >
-                    <svg viewBox="0 0 48 48" className="w-5 h-5">
-                      <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z" />
-                      <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z" />
-                      <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z" />
-                      <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z" />
-                    </svg>
+                    <div className="w-5 h-5 shrink-0">
+                      <svg version="1.1" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" style={{ display: 'block' }}>
+                        <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z" />
+                        <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z" />
+                        <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z" />
+                        <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z" />
+                        <path fill="none" d="M0 0h48v48H0z" />
+                      </svg>
+                    </div>
                     <span>Sign in with Google</span>
                   </button>
                   <button
                     type="button"
                     disabled={sendingTestEmail}
-                    onClick={async () => {
-                      setSendingTestEmail(true);
-                      try {
-                        await onSendRealtimeEmail(undefined, form.gmail_recipients[0] || 'mhmdaarif005@gmail.com');
-                      } finally {
-                        setSendingTestEmail(false);
-                      }
-                    }}
+                    onClick={() =>
+                      setConfirmRealtimeEmailTarget(form.gmail_recipients[0] || 'mhmdaarif005@gmail.com')
+                    }
                     className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
                   >
                     <Mail className="w-3.5 h-3.5" />
@@ -749,6 +747,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               )}
             </div>
           </div>
+
+          <GmailWorkspacePanel
+            gmailConnected={gmailTokenActive}
+            defaultRecipient={form.gmail_recipients[0] || gmailUser?.email || 'mhmdaarif005@gmail.com'}
+            onSignInGmail={onSignInGmail}
+            onNotify={onNotify}
+          />
 
           <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4">
             <h2 className="text-base font-display font-semibold text-slate-900 dark:text-slate-100">
@@ -931,6 +936,47 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 />
               </label>
             ))}
+          </div>
+        </div>
+      )}
+      {/* Explicit Confirmation Modal Before Sending Real-Time Test Alert Email */}
+      {confirmRealtimeEmailTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+          <div className="w-full max-w-md rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 shadow-xl space-y-4">
+            <h3 className="text-base font-display font-semibold text-slate-900 dark:text-slate-100">
+              Confirm Live Gmail Alert Dispatch
+            </h3>
+            <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+              Send a live CRITICAL structural alarm email via Gmail to{' '}
+              <strong className="font-mono">{confirmRealtimeEmailTarget}</strong>?
+              {!gmailTokenActive && ' You will be prompted to Sign in with Google first.'}
+            </p>
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirmRealtimeEmailTarget(null)}
+                className="px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-300 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={sendingTestEmail}
+                onClick={async () => {
+                  const target = confirmRealtimeEmailTarget;
+                  setConfirmRealtimeEmailTarget(null);
+                  setSendingTestEmail(true);
+                  try {
+                    await onSendRealtimeEmail(undefined, target);
+                  } finally {
+                    setSendingTestEmail(false);
+                  }
+                }}
+                className="px-4 py-2 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
+              >
+                {gmailTokenActive ? 'Confirm & Send Email' : 'Sign In & Send Email'}
+              </button>
+            </div>
           </div>
         </div>
       )}

@@ -1,6 +1,6 @@
 import { GoogleGenAI, Type } from '@google/genai';
 import crypto from 'crypto';
-import {
+import type {
   AlertRecord,
   ComplianceReportRecord,
   NotificationLogRecord,
@@ -155,17 +155,21 @@ export function isAllowedPublicOrigin(rawOrigin: string): boolean {
       hostname === '127.0.0.1' ||
       hostname === '0.0.0.0' ||
       hostname.endsWith('.run.app') ||
-      hostname.endsWith('.aistudio.google.com')
+      hostname.endsWith('.aistudio.google.com') ||
+      hostname.endsWith('.vercel.app')
     ) {
       return true;
     }
     const envApp = process.env.APP_URL;
     if (envApp && envApp !== 'MY_APP_URL') {
       try {
-        return new URL(envApp).hostname.toLowerCase() === hostname;
+        if (new URL(envApp).hostname.toLowerCase() === hostname) return true;
       } catch {
-        return false;
+        // ignore invalid APP_URL
       }
+    }
+    if (process.env.VERCEL_URL && process.env.VERCEL_URL.toLowerCase() === hostname) {
+      return true;
     }
     return false;
   } catch {
@@ -179,6 +183,9 @@ function getAppBaseUrl(reqOrigin?: string): string {
   }
   if (process.env.APP_URL && process.env.APP_URL !== 'MY_APP_URL' && /^https?:\/\//.test(process.env.APP_URL)) {
     return process.env.APP_URL.replace(/\/$/, '');
+  }
+  if (process.env.VERCEL_URL) {
+    return `https://${process.env.VERCEL_URL.replace(/^https?:\/\//, '')}`;
   }
   return 'http://localhost:3000';
 }

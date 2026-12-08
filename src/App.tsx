@@ -1402,6 +1402,7 @@ export default function App() {
               onSignOutGmail={handleSignOutGmail}
               onSendRealtimeEmail={handleSendRealtimeEmail}
               gmailAuthError={gmailAuthError}
+              onNotify={showToast}
             />
           )}
             </div>

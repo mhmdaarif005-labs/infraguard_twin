@@ -1,7 +1,7 @@
 import Database from 'better-sqlite3';
 import fs from 'fs';
 import path from 'path';
-import {
+import type {
   AckChannel,
   AcknowledgmentRecord,
   AlertKpis,
@@ -23,7 +23,8 @@ import {
 } from '../src/types/infraguard.ts';
 import { BRIDGE_MODELS, getDeterministicPlaybook, SENSOR_REGISTRY } from './config.ts';
 
-const DATA_DIR = path.resolve(process.cwd(), 'data');
+const IS_VERCEL = Boolean(process.env.VERCEL);
+const DATA_DIR = IS_VERCEL ? '/tmp/infraguard-data' : path.resolve(process.cwd(), 'data');
 if (!fs.existsSync(DATA_DIR)) {
   fs.mkdirSync(DATA_DIR, { recursive: true });
 }
@@ -31,7 +32,11 @@ if (!fs.existsSync(DATA_DIR)) {
 const DB_PATH = path.join(DATA_DIR, 'infraguard.db');
 const db = new Database(DB_PATH);
 
-db.pragma('journal_mode = WAL');
+try {
+  db.pragma('journal_mode = WAL');
+} catch {
+  // fallback to default journal mode if filesystem disallows WAL
+}
 db.pragma('foreign_keys = ON');
 
 db.exec(`

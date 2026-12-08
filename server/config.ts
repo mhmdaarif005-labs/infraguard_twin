@@ -1,4 +1,4 @@
-import { BridgeModel, ScenarioDefinition, SensorDefinition } from '../src/types/infraguard.ts';
+import type { BridgeModel, ScenarioDefinition, SensorDefinition } from '../src/types/infraguard.ts';
 
 export const BRIDGE_MODELS: BridgeModel[] = [
   {

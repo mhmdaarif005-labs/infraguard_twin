@@ -93,6 +93,8 @@ export const AlertCenterView: React.FC<AlertCenterViewProps> = ({
     text: string;
   } | null>(null);
   const [confirmDispatchId, setConfirmDispatchId] = useState<string | null>(null);
+  const [confirmRealtimeTarget, setConfirmRealtimeTarget] = useState<string | null>(null);
+  const [confirmEscalateAlert, setConfirmEscalateAlert] = useState<AlertRecord | null>(null);
 
   const filteredAlerts = useMemo(() => {
     return alerts.filter((a) => {
@@ -198,14 +200,7 @@ export const AlertCenterView: React.FC<AlertCenterViewProps> = ({
         <button
           type="button"
           disabled={sendingRealtimeMail}
-          onClick={async () => {
-            setSendingRealtimeMail(true);
-            try {
-              await onSendRealtimeEmail(undefined, primaryRecipient);
-            } finally {
-              setSendingRealtimeMail(false);
-            }
-          }}
+          onClick={() => setConfirmRealtimeTarget(primaryRecipient)}
           className="max-w-full flex items-center gap-1.5 px-3.5 min-h-[40px] py-2 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
         >
           <Mail className="w-3.5 h-3.5 shrink-0" />
@@ -270,14 +265,7 @@ export const AlertCenterView: React.FC<AlertCenterViewProps> = ({
           <button
             type="button"
             disabled={sendingRealtimeMail}
-            onClick={async () => {
-              setSendingRealtimeMail(true);
-              try {
-                await onSendRealtimeEmail(undefined, primaryRecipient);
-              } finally {
-                setSendingRealtimeMail(false);
-              }
-            }}
+            onClick={() => setConfirmRealtimeTarget(primaryRecipient)}
             className="max-w-full flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50"
           >
             <Mail className="w-3.5 h-3.5 shrink-0" />
@@ -462,14 +450,7 @@ export const AlertCenterView: React.FC<AlertCenterViewProps> = ({
                       <button
                         type="button"
                         disabled={escalatingId === alert.alert_id}
-                        onClick={async () => {
-                          setEscalatingId(alert.alert_id);
-                          try {
-                            await onEscalateNow(alert.alert_id, primaryRecipient);
-                          } finally {
-                            setEscalatingId(null);
-                          }
-                        }}
+                        onClick={() => setConfirmEscalateAlert(alert)}
                         className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold cursor-pointer whitespace-nowrap disabled:opacity-50"
                       >
                         <ShieldAlert className="w-3.5 h-3.5" />
@@ -742,6 +723,89 @@ export const AlertCenterView: React.FC<AlertCenterViewProps> = ({
                 className="px-4 py-2 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold cursor-pointer"
               >
                 {gmailConnected ? 'Send Live Alert Now' : 'Sign In & Send Alert'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Explicit Confirmation Modal for Real-Time Critical Example Email */}
+      {confirmRealtimeTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+          <div className="w-full max-w-md rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 shadow-xl space-y-4">
+            <h3 className="text-base font-display font-semibold text-slate-900 dark:text-slate-100">
+              Confirm Sending Critical Alert Email
+            </h3>
+            <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+              Send a live CRITICAL bridge structural alarm email via Gmail to{' '}
+              <strong className="font-mono">{confirmRealtimeTarget}</strong>?
+              {!gmailConnected && ' You will be prompted to Sign in with Google first.'}
+            </p>
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirmRealtimeTarget(null)}
+                className="px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-300 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={sendingRealtimeMail}
+                onClick={async () => {
+                  const target = confirmRealtimeTarget;
+                  setConfirmRealtimeTarget(null);
+                  setSendingRealtimeMail(true);
+                  try {
+                    await onSendRealtimeEmail(undefined, target);
+                  } finally {
+                    setSendingRealtimeMail(false);
+                  }
+                }}
+                className="px-4 py-2 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
+              >
+                {gmailConnected ? 'Confirm & Send Email' : 'Sign In & Send Email'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Explicit Confirmation Modal for Escalate Now */}
+      {confirmEscalateAlert && onEscalateNow && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+          <div className="w-full max-w-md rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 shadow-xl space-y-4">
+            <h3 className="text-base font-display font-semibold text-slate-900 dark:text-slate-100">
+              Confirm Managing-Team Escalation
+            </h3>
+            <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+              Escalate <strong className="font-mono">{confirmEscalateAlert.alert_id}</strong> ({confirmEscalateAlert.cause}) and dispatch an escalation email via Gmail to{' '}
+              <strong className="font-mono">{primaryRecipient}</strong>?
+            </p>
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirmEscalateAlert(null)}
+                className="px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-300 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={escalatingId === confirmEscalateAlert.alert_id}
+                onClick={async () => {
+                  const target = confirmEscalateAlert;
+                  setConfirmEscalateAlert(null);
+                  setEscalatingId(target.alert_id);
+                  try {
+                    await onEscalateNow(target.alert_id, primaryRecipient);
+                  } finally {
+                    setEscalatingId(null);
+                  }
+                }}
+                className="px-4 py-2 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
+              >
+                Confirm &amp; Escalate
               </button>
             </div>
           </div>
