@@ -134,9 +134,24 @@ Fixed or hardened:
 - The Gmail access token remains in browser memory only. A page reload signs the user out; the app deliberately does not persist the token in localStorage, a cookie, or the database. Account details persist; the bearer credential does not.
 - Residual risk: this records identity, not an authenticated server-side session. The existing unauthenticated `/api` routes remain open (see above). If real sessions are added later, use HttpOnly/Secure/SameSite cookies and CSRF protection; never store the Gmail token in a cookie.
 
+### Shared SMTP mailbox (this pass)
+- `server/mailer.ts` reads `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, `MAIL_FROM`, `MAIL_FROM_NAME`, and `MAIL_REPLY_TO`. When all SMTP credentials are present, `pipeline.ts` sends alert, escalation, digest, and demo email through Nodemailer/SMTP and no longer requires a Gmail OAuth token.
+- If SMTP is not configured, the existing per-user Gmail API path is unchanged. The mailer does not fall back from SMTP to Gmail if SMTP is configured but fails, so a misconfigured shared mailbox is visible in the notification log instead of silently switching transports.
+- The notification log now records `mailer` (`smtp`, `gmail`, `dry_run`, or null). `GET /api/notifications/mailer-status` reports whether the shared mailbox is ready and whether the no-Google demo gate is enabled; it never returns the password.
+- Recipient selection, escalation targeting (same assigned handler, then escalation fallback), Telegram/WhatsApp routing, and ack links are untouched. SMTP changes only the email sender/transport. The From name defaults to `InfraGuard-Hermes-Bridge-Dispatcher`.
+- `ENABLE_SHARED_DEMO_SEND=true` allows the in-app demo button to send without Google. This is a demo gate, not authentication; it remains rate-limited, but it can send mail to the configured primary recipient. Keep it false on public internet unless you add real authentication or a stronger gate.
+- Residual risks: the SMTP password is a live mailbox credential and must be stored only in Render/host environment variables, never in the repo or client. Use a dedicated mailbox/app password, rotate it if leaked, and configure SPF/DKIM/DMARC for the sending domain to avoid spam filtering. Gmail SMTP has daily recipient/message limits; verify current Google limits for your account. A shared sender changes the From address, so any handler filters/reply expectations based on the old Gmail sender need review. Replies go to `MAIL_REPLY_TO` (default the shared sender), not the original Gmail account.
+
+### Email-code sign-in (this pass)
+
+- `server/emailOtp.ts` implements `POST /api/auth/email/otp/send` and `POST /api/auth/email/otp/verify`. Codes are 6 digits, HMAC-SHA256-hashed, expire after 5 minutes, and are rate-limited to a 30-second resend cooldown, 5 sends per hour per email, and 5 failed attempts. Responses are generic so the endpoint does not reveal whether an account exists.
+- A successful verification creates a 7-day HttpOnly `ig_session` cookie (signed by a random 32-byte token; only its SHA-256 hash is stored). `GET /api/auth/me` and `POST /api/auth/logout` use the same session. The cookie is `SameSite=Lax` and `Secure` in production or when the request is HTTPS.
+- Email sign-in requires the shared SMTP mailbox, and the code is delivered through it. It does not read, send from, or authorize any Gmail account. It is separate from the existing Google/Gmail workspace sign-in: Google sign-in remains available for the Gmail workspace, and email sign-in gives an app session plus the shared-mailbox demo.
+- `ENABLE_SHARED_DEMO_SEND` still controls the no-session demo button. An email session also enables that button, but it does not unlock the Gmail workspace, Google APIs, alert actions, scenario triggers, settings, or telemetry ingest. Those routes remain open/unauthenticated as documented below.
+- Residual risks: a shared mailbox can send mail on behalf of the site, so keep its credential in the host environment and rotate it if leaked. Email-code sign-in is a convenience demo session, not a replacement for real authentication on the rest of the app; treat any route that matters as needing a real auth layer. `MAIL_OTP_MOCK` prints codes in the log and must stay off in production.
+
 Still a deployment decision (not silently changed, because it would alter the hardware/demo flow):
-- **Most `/api` routes have no authentication.** The app is currently an open dashboard. The live email
-  send path requires a Gmail token, but alert actions, scenario triggers, settings, and telemetry ingest
+- **Most `/api` routes have no authentication.** The app is currently an open dashboard. Live email can use a configured shared SMTP mailbox without a Gmail token, but alert actions, scenario triggers, settings, and telemetry ingest
   do not. If this is exposed beyond your LAN/VPN, put it behind an authenticating reverse proxy or add a
   shared API key for write/ingest routes. Treat `/api/ingest` as especially sensitive: anyone who can
   reach it can inject telemetry and trigger alerts.
@@ -162,6 +177,8 @@ Still a deployment decision (not silently changed, because it would alter the ha
 - `package-lock.json` (new)
 - `server.ts`
 - `server/db.ts`
+- `server/mailer.ts` (new)
 - `server/pipeline.ts`
+- `server/emailOtp.ts` (new)
 - `server/defaults.ts` (new)
-- `SECURITY_REVIEW.md` (new)
+- `.env.example`

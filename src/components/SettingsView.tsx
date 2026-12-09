@@ -37,9 +37,17 @@ interface SettingsViewProps {
   onSendRealtimeEmail: (alertId?: string, recipientOverride?: string) => Promise<void>;
   gmailAuthError: string | null;
   onNotify?: (msg: string) => void;
-}
+  }
 
-type SettingsTab = 'simulation' | 'rendering' | 'telemetry' | 'connections' | 'interface';
+  type EmailSessionUser = {
+    id: string;
+    email: string;
+    display_name: string | null;
+    provider: string;
+    email_verified: boolean;
+  };
+
+  type SettingsTab = 'simulation' | 'rendering' | 'telemetry' | 'connections' | 'interface';
 
 const TABS: Array<{ id: SettingsTab; label: string; icon: React.ComponentType<{ className?: string }> }> = [
   { id: 'simulation', label: 'Simulation', icon: Sliders },
@@ -80,7 +88,155 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [confirmRealtimeEmailTarget, setConfirmRealtimeEmailTarget] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [schemaSql, setSchemaSql] = useState<string | null>(null);
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
+    const [mailerStatus, setMailerStatus] = useState<{
+      transport: 'smtp' | 'unset';
+      from: string | null;
+      fromName: string | null;
+      host: string | null;
+      port: number | null;
+      secure: boolean | null;
+          demoSendEnabled: boolean;
+          emailOtpEnabled: boolean;
+        } | null>(null);
+    const [sendingSharedDemo, setSendingSharedDemo] = useState(false);
+      const [emailUser, setEmailUser] = useState<EmailSessionUser | null>(null);
+      const [emailOtpStep, setEmailOtpStep] = useState<'idle' | 'email' | 'code'>('idle');
+      const [otpEmail, setOtpEmail] = useState(primaryRecipient);
+      const [otpCode, setOtpCode] = useState('');
+      const [otpBusy, setOtpBusy] = useState(false);
+      const [otpError, setOtpError] = useState<string | null>(null);
+      const [otpInfo, setOtpInfo] = useState<string | null>(null);
+      const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+    useEffect(() => {
+      let cancelled = false;
+      fetch('/api/notifications/mailer-status')
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data) => {
+          if (!cancelled && data) setMailerStatus(data);
+        })
+        .catch(() => {
+          if (!cancelled) setMailerStatus(null);
+        });
+      return () => {
+              cancelled = true;
+            };
+          }, []);
+
+          useEffect(() => {
+            let cancelled = false;
+            fetch('/api/auth/me')
+              .then((res) => (res.ok ? res.json() : null))
+              .then((data) => {
+                if (!cancelled && data?.user) setEmailUser(data.user);
+              })
+              .catch(() => {});
+            return () => {
+              cancelled = true;
+            };
+          }, []);
+
+          const handleSharedDemoSend = async () => {
+      setSendingSharedDemo(true);
+      setStatusMsg(null);
+      try {
+        const res = await fetch('/api/notifications/send-realtime-test', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ force_live: true, recipient: primaryRecipient, bridge_id: 'BRG-GODAVARI-01' }),
+        });
+        const data = await res.json().catch(() => null);
+        const emailLogs = Array.isArray(data?.logs)
+          ? data.logs.filter((log: { channel?: string; status?: string }) => log.channel === 'EMAIL')
+          : [];
+        const sent = emailLogs.filter((log: { status?: string }) => log.status === 'SENT').length;
+        const failed = emailLogs.filter((log: { status?: string }) => log.status === 'FAILED').length;
+        const msg =
+          res.ok && data?.ok && sent > 0
+            ? `Shared-mailbox demo sent to ${primaryRecipient}${failed ? ` · ${failed} failed` : ''}`
+            : `Shared demo send incomplete · ${data?.error || 'check the notification logs'}`;
+        setStatusMsg(msg);
+        onNotify?.(msg);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Shared demo send failed';
+        setStatusMsg(msg);
+        onNotify?.(msg);
+      } finally {
+        setSendingSharedDemo(false);
+      }
+    };
+
+    const handleEmailOtpSend = async () => {
+      setOtpBusy(true);
+      setOtpError(null);
+      setOtpInfo(null);
+      try {
+        const res = await fetch('/api/auth/email/otp/send', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email: otpEmail }),
+        });
+        const data = await res.json().catch(() => null);
+        if (!res.ok || !data?.ok) {
+          setOtpError(
+            data?.retry_after_seconds
+              ? `${data.error || 'Wait before requesting another code.'} Wait ${data.retry_after_seconds}s.`
+              : data?.error || 'Could not send the code.'
+          );
+          return;
+        }
+        setEmailOtpStep('code');
+        setOtpCode('');
+        setOtpInfo('Code sent. Check the inbox (and spam).');
+      } catch (err) {
+        setOtpError(err instanceof Error ? err.message : 'Could not send the code.');
+      } finally {
+        setOtpBusy(false);
+      }
+    };
+
+    const handleEmailOtpVerify = async () => {
+      setOtpBusy(true);
+      setOtpError(null);
+      setOtpInfo(null);
+      try {
+        const res = await fetch('/api/auth/email/otp/verify', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email: otpEmail, code: otpCode }),
+        });
+        const data = await res.json().catch(() => null);
+        if (!res.ok || !data?.ok || !data?.user) {
+          setOtpError(data?.error || 'Invalid code.');
+          return;
+        }
+        setEmailUser(data.user);
+        setEmailOtpStep('idle');
+        setOtpCode('');
+        setOtpError(null);
+        setOtpInfo(null);
+        const msg = `Signed in with email code as ${data.user.email}.`;
+        setStatusMsg(msg);
+        onNotify?.(msg);
+      } catch (err) {
+        setOtpError(err instanceof Error ? err.message : 'Could not verify the code.');
+      } finally {
+        setOtpBusy(false);
+      }
+    };
+
+    const handleEmailSignOut = async () => {
+      try {
+        await fetch('/api/auth/logout', { method: 'POST' });
+      } catch {
+        // The local state reset below is still useful if the call fails.
+      }
+      setEmailUser(null);
+      setEmailOtpStep('idle');
+      setOtpCode('');
+      setOtpError(null);
+      setOtpInfo(null);
+    };
 
   const {
     preferences,
@@ -670,11 +826,40 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 Live Gmail Dispatch Account
               </h2>
               <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-                Sign in with Google to authorize live Gmail delivery for CRITICAL alarm cards and scheduled compliance digests.
-              </p>
-              <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                Database: {gmailDbUser ? 'saved' : gmailDbError ? 'not saved' : 'waiting for sign-in'}
-              </div>
+                              Sign in with Google to authorize live Gmail delivery for CRITICAL alarm cards and scheduled compliance digests.
+                            </p>
+
+                            <div className={`rounded-lg border p-3 text-xs ${mailerStatus?.transport === 'smtp' ? 'border-sky-300 dark:border-sky-900 bg-sky-50/70 dark:bg-sky-950/20' : 'border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950/40'}`}>
+                              <div className="flex items-center gap-2 font-semibold text-slate-900 dark:text-slate-100">
+                                <Mail className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400" />
+                                {mailerStatus?.transport === 'smtp' ? 'Shared SMTP mailbox: ready' : 'Shared SMTP mailbox: not configured'}
+                              </div>
+                              <div className="mt-1 text-slate-600 dark:text-slate-400 leading-relaxed">
+                                {mailerStatus?.transport === 'smtp'
+                                  ? `From ${mailerStatus.fromName} <${mailerStatus.from}> · ${mailerStatus.host}:${mailerStatus.port}${mailerStatus.secure ? ' (TLS)' : ''}`
+                                  : 'Set SMTP_HOST, SMTP_PORT, SMTP_USER and SMTP_PASS (Google App Password). Then set ENABLE_SHARED_DEMO_SEND=true to send demos without Google.'}
+                              </div>
+                              <div className="mt-2 flex flex-wrap items-center gap-2">
+                                <button
+                                  type="button"
+                                  disabled={sendingSharedDemo || !(mailerStatus?.demoSendEnabled || Boolean(emailUser))}
+                                                      onClick={() => void handleSharedDemoSend()}
+                                                      className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-[11px] font-semibold cursor-pointer disabled:opacity-40"
+                                                    >
+                                                      <Mail className="w-3.5 h-3.5" />
+                                                      {sendingSharedDemo ? 'Sending Shared Demo...' : 'Send Demo via Shared Mailbox'}
+                                                    </button>
+                                                    <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                                                      {mailerStatus?.demoSendEnabled || emailUser
+                                                        ? 'Email sign-in or ENABLE_SHARED_DEMO_SEND is available; no Google required.'
+                                                        : 'Requires ENABLE_SHARED_DEMO_SEND=true or an email sign-in.'}
+                                                    </span>
+                              </div>
+                            </div>
+
+                            <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                              Database: {gmailDbUser ? 'saved' : gmailDbError ? 'not saved' : 'waiting for sign-in'}
+                            </div>
 
               {gmailTokenActive ? (
                 <div className="space-y-3">
@@ -764,6 +949,119 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 </div>
               )}
             </div>
+          </div>
+
+          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <h2 className="text-base font-display font-semibold text-slate-900 dark:text-slate-100">
+                  Email Code Sign-In — App &amp; Shared Alerts
+                </h2>
+                <p className="text-xs text-slate-600 dark:text-slate-400 mt-1 leading-relaxed">
+                  Sign in with a 6-digit code sent to your email. This gives you an app session and enables the
+                  shared-mailbox demo without Google. It does not open the Gmail workspace.
+                </p>
+              </div>
+              <span className={`rounded-full px-2.5 py-1 text-[10px] font-semibold ${emailUser ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300' : mailerStatus?.emailOtpEnabled ? 'bg-sky-100 text-sky-800 dark:bg-sky-950 dark:text-sky-300' : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-400'}`}>
+                {emailUser ? 'Signed in' : mailerStatus?.emailOtpEnabled ? 'Available' : 'Needs SMTP'}
+              </span>
+            </div>
+
+            {emailUser ? (
+              <div className="rounded-lg border border-emerald-200 dark:border-emerald-900 bg-emerald-50/70 dark:bg-emerald-950/30 p-4 flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <div className="text-xs font-semibold text-emerald-700 dark:text-emerald-400">Email session active</div>
+                  <div className="text-sm font-medium text-slate-900 dark:text-slate-100 mt-0.5">{emailUser.email}</div>
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Provider: {emailUser.provider} · This session does not grant Gmail workspace access.
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleEmailSignOut}
+                  className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 cursor-pointer"
+                >
+                  Sign out
+                </button>
+              </div>
+            ) : emailOtpStep === 'idle' ? (
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEmailOtpStep('email');
+                    setOtpError(null);
+                    setOtpInfo(null);
+                  }}
+                  className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold cursor-pointer"
+                >
+                  Continue with email code
+                </button>
+                <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Uses the shared mailbox. No Google account needed.
+                </span>
+              </div>
+            ) : emailOtpStep === 'email' ? (
+              <div className="flex flex-col sm:flex-row sm:items-end gap-2">
+                <div className="flex-1">
+                  <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">
+                    Email address
+                  </label>
+                  <input
+                    type="email"
+                    value={otpEmail}
+                    onChange={(e) => setOtpEmail(e.target.value)}
+                    placeholder="you@example.com"
+                    className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-slate-100"
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={handleEmailOtpSend}
+                  disabled={otpBusy}
+                  className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
+                >
+                  {otpBusy ? 'Sending...' : 'Send code'}
+                </button>
+              </div>
+            ) : (
+              <div className="flex flex-col sm:flex-row sm:items-end gap-2">
+                <div className="flex-1">
+                  <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">
+                    6-digit code
+                  </label>
+                  <input
+                    inputMode="numeric"
+                    maxLength={6}
+                    value={otpCode}
+                    onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                    placeholder="123456"
+                    className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 font-mono text-sm tracking-[0.3em] text-slate-900 dark:text-slate-100"
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={handleEmailOtpVerify}
+                  disabled={otpBusy || otpCode.length !== 6}
+                  className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
+                >
+                  {otpBusy ? 'Verifying...' : 'Verify code'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setEmailOtpStep('email')}
+                  className="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 cursor-pointer"
+                >
+                  Change email
+                </button>
+              </div>
+            )}
+
+            {(otpError || otpInfo) && (
+              <div className={`rounded-lg p-3 text-xs ${otpError ? 'border border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300' : 'border border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300'}`}>
+                {otpError || otpInfo}
+              </div>
+            )}
           </div>
 
           <GmailWorkspacePanel

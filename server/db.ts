@@ -117,11 +117,12 @@ db.exec(`
     status TEXT NOT NULL CHECK (status IN ('SENT', 'QUEUED', 'FAILED', 'DRY_RUN')),
     attempts INTEGER NOT NULL DEFAULT 1,
     last_attempt_at TEXT NOT NULL,
-    error_message TEXT,
-    payload_preview TEXT NOT NULL DEFAULT ''
-  );
+        error_message TEXT,
+        payload_preview TEXT NOT NULL DEFAULT '',
+        mailer TEXT
+      );
 
-  CREATE INDEX IF NOT EXISTS idx_notif_status ON notification_logs (status, last_attempt_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_notif_status ON notification_logs (status, last_attempt_at DESC);
 
   CREATE TABLE IF NOT EXISTS compliance_reports (
     report_id TEXT PRIMARY KEY,
@@ -177,7 +178,27 @@ db.exec(`
 
   CREATE INDEX IF NOT EXISTS idx_signin_events_user ON signin_events(user_id, signed_in_at DESC);
 
-  CREATE TABLE IF NOT EXISTS vehicle_routing_rules (
+    CREATE TABLE IF NOT EXISTS email_otp_challenges (
+      email TEXT PRIMARY KEY,
+      code_hash TEXT NOT NULL,
+      expires_at TEXT NOT NULL,
+      attempts INTEGER NOT NULL DEFAULT 0,
+      consumed_at TEXT,
+      sent_at TEXT NOT NULL,
+      send_count INTEGER NOT NULL DEFAULT 1,
+      send_window_start TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS email_sessions (
+      token_hash TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      created_at TEXT NOT NULL,
+      expires_at TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_email_sessions_user ON email_sessions(user_id, expires_at DESC);
+
+    CREATE TABLE IF NOT EXISTS vehicle_routing_rules (
     bridge_id TEXT PRIMARY KEY,
     mode TEXT NOT NULL CHECK (mode IN ('ALL_ALLOWED', 'LIGHT_ONLY', 'EMERGENCY_ONLY', 'NO_VEHICLES_CLOSED')),
     reason TEXT NOT NULL,
@@ -224,9 +245,16 @@ if (vrrDdl?.sql && !vrrDdl.sql.includes('MAINTENANCE_LOCK')) {
     DROP TABLE vehicle_routing_rules;
     ALTER TABLE vehicle_routing_rules_new RENAME TO vehicle_routing_rules;
   `);
-}
+  }
 
-function initRoutingSettings() {
+  const notificationLogColumns = db
+    .prepare('PRAGMA table_info(notification_logs)')
+    .all() as { name: string }[];
+  if (!notificationLogColumns.some((column) => column.name === 'mailer')) {
+    db.exec('ALTER TABLE notification_logs ADD COLUMN mailer TEXT');
+  }
+
+  function initRoutingSettings() {
   const existing = db.prepare('SELECT id, gmail_recipients_json, escalation_gmail, duplicate_test_gmail FROM routing_settings WHERE id = 1').get() as any;
 
   const legacyRecipients = (() => {
@@ -705,9 +733,140 @@ export function upsertGoogleUser(profile: GoogleProfile): GoogleUserRecord {
   });
 
   return write();
-}
+  }
 
-export function updateRoutingSettings(patch: Partial<RoutingSettings>): RoutingSettings {
+  export function upsertEmailUser(email: string): GoogleUserRecord {
+    const normalized = String(email || '').trim().toLowerCase();
+    if (!normalized || !normalized.includes('@')) {
+      throw new Error('Email is missing a valid address.');
+    }
+    const now = new Date().toISOString();
+    let user: GoogleUserRecord;
+
+    const existing = db.prepare('SELECT * FROM users WHERE email = ?').get(normalized) as
+      | GoogleUserRow
+      | undefined;
+
+    if (existing) {
+      db.prepare(`
+        UPDATE users SET
+          email = @email,
+          display_name = COALESCE(display_name, 'InfraGuard User'),
+          email_verified = 1,
+          last_seen_at = @now,
+          signin_count = signin_count + 1,
+          provider = CASE WHEN google_sub IS NOT NULL THEN 'both' ELSE 'email' END
+        WHERE id = @id
+      `).run({ id: existing.id, email: normalized, now });
+      user = mapGoogleUserRow(
+        db.prepare('SELECT * FROM users WHERE id = ?').get(existing.id) as GoogleUserRow
+      );
+    } else {
+      const id = `email_${crypto.createHash('sha256').update(normalized).digest('hex').slice(0, 32)}`;
+      db.prepare(`
+        INSERT INTO users
+          (id, google_sub, email, display_name, photo_url, email_verified, provider, created_at, last_seen_at, signin_count)
+        VALUES
+          (@id, NULL, @email, 'InfraGuard User', NULL, 1, 'email', @now, @now, 1)
+      `).run({ id, email: normalized, now });
+      user = mapGoogleUserRow(db.prepare('SELECT * FROM users WHERE id = ?').get(id) as GoogleUserRow);
+    }
+
+    db.prepare(`
+      INSERT INTO signin_events (event_id, user_id, email, provider, signed_in_at)
+      VALUES (?, ?, ?, 'email', ?)
+    `).run(crypto.randomUUID(), user.id, user.email, now);
+
+    return user;
+  }
+
+  export interface EmailOtpChallenge {
+    email: string;
+    code_hash: string;
+    expires_at: string;
+    attempts: number;
+    consumed_at: string | null;
+    sent_at: string;
+    send_count: number;
+    send_window_start: string;
+  }
+
+  export function createEmailOtpChallenge(
+    email: string,
+    codeHash: string,
+    expiresAt: string,
+    sentAt: string,
+    sendCount: number,
+    sendWindowStart: string
+  ): void {
+    db.prepare(`
+      INSERT INTO email_otp_challenges
+        (email, code_hash, expires_at, attempts, consumed_at, sent_at, send_count, send_window_start)
+      VALUES (?, ?, ?, 0, NULL, ?, ?, ?)
+      ON CONFLICT(email) DO UPDATE SET
+        code_hash = excluded.code_hash,
+        expires_at = excluded.expires_at,
+        attempts = 0,
+        consumed_at = NULL,
+        sent_at = excluded.sent_at,
+        send_count = excluded.send_count,
+        send_window_start = excluded.send_window_start
+    `).run(email, codeHash, expiresAt, sentAt, sendCount, sendWindowStart);
+  }
+
+  export function getEmailOtpChallenge(email: string): EmailOtpChallenge | undefined {
+    return db.prepare('SELECT * FROM email_otp_challenges WHERE email = ?').get(email) as
+      | EmailOtpChallenge
+      | undefined;
+  }
+
+  export function recordEmailOtpFailure(email: string): void {
+    db.prepare(`
+      UPDATE email_otp_challenges SET
+        attempts = attempts + 1,
+        consumed_at = CASE WHEN attempts + 1 >= 5 THEN ? ELSE consumed_at END
+      WHERE email = ?
+    `).run(new Date().toISOString(), email);
+  }
+
+  export function consumeEmailOtpChallenge(email: string): void {
+    db.prepare('UPDATE email_otp_challenges SET consumed_at = ? WHERE email = ?').run(
+      new Date().toISOString(),
+      email
+    );
+  }
+
+  export function deleteEmailOtpChallenge(email: string): void {
+    db.prepare('DELETE FROM email_otp_challenges WHERE email = ?').run(email);
+  }
+
+  export function createEmailSession(
+    userId: string,
+    tokenHash: string,
+    createdAt: string,
+    expiresAt: string
+  ): void {
+    db.prepare(`
+      INSERT INTO email_sessions (token_hash, user_id, created_at, expires_at)
+      VALUES (?, ?, ?, ?)
+    `).run(tokenHash, userId, createdAt, expiresAt);
+  }
+
+  export function getSessionUserByToken(tokenHash: string): GoogleUserRecord | null {
+    const row = db.prepare(`
+      SELECT u.*
+      FROM email_sessions s
+      JOIN users u ON u.id = s.user_id
+      WHERE s.token_hash = ? AND s.expires_at > ?
+    `).get(tokenHash, new Date().toISOString()) as GoogleUserRow | undefined;
+    return row ? mapGoogleUserRow(row) : null;
+  }
+
+  export function deleteEmailSession(tokenHash: string): void {
+    db.prepare('DELETE FROM email_sessions WHERE token_hash = ?').run(tokenHash);
+  }
+
+  export function updateRoutingSettings(patch: Partial<RoutingSettings>): RoutingSettings {
   const current = getRoutingSettings();
   const next: RoutingSettings = {
     ...current,
@@ -1095,11 +1254,12 @@ export function clearNonHardwareDemoData(): { deletedReadings: number; deletedAl
 }
 
 export function insertNotificationLog(log: NotificationLogRecord): NotificationLogRecord {
+  const mailer = log.mailer ?? null;
   db.prepare(`
     INSERT INTO notification_logs (
       delivery_id, alert_id, digest_id, profile_mode, channel, recipient,
-      status, attempts, last_attempt_at, error_message, payload_preview
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      status, attempts, last_attempt_at, error_message, payload_preview, mailer
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     log.delivery_id,
     log.alert_id,
@@ -1111,7 +1271,8 @@ export function insertNotificationLog(log: NotificationLogRecord): NotificationL
     log.attempts,
     log.last_attempt_at,
     log.error_message,
-    log.payload_preview
+    log.payload_preview,
+    mailer
   );
   return log;
 }

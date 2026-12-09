@@ -33,6 +33,15 @@ import {
   upsertGoogleUser,
 } from './server/db.ts';
 import { connectMqttBridge, getMqttStatus } from './server/mqttBridge.ts';
+import { getMailerStatus, isDemoSendEnabled, isSharedMailerConfigured } from './server/mailer.ts';
+import {
+  createSessionForUser,
+  destroySession,
+  getSessionTokenFromRequest,
+  getUserFromSessionToken,
+  sendEmailOtp,
+  verifyEmailOtp,
+} from './server/emailOtp.ts';
 import {
   applyManualVehicleRule,
   broadcastSse,
@@ -695,16 +704,27 @@ async function buildExpressApp(): Promise<express.Express> {
     return res.json({ logs });
   });
 
-  app.post('/api/notifications/send-realtime-test', dispatchLimiter, async (req: Request, res: Response) => {
-    try {
-      const gmailAccessToken = getBearerToken(req);
-      if (!gmailAccessToken) {
-        return res.status(401).json({
-          ok: false,
-          needs_gmail_oauth: true,
-          error: 'Sign in with Google Gmail in the app first to issue a live send token.',
+  app.get('/api/notifications/mailer-status', (_req: Request, res: Response) => {
+        res.json({
+          ...getMailerStatus(),
+          demoSendEnabled: isDemoSendEnabled() && isSharedMailerConfigured(),
+          emailOtpEnabled: isSharedMailerConfigured(),
         });
-      }
+      });
+
+    app.post('/api/notifications/send-realtime-test', dispatchLimiter, async (req: Request, res: Response) => {
+      try {
+        const gmailAccessToken = getBearerToken(req);
+              const sessionUser = getUserFromSessionToken(getSessionTokenFromRequest(req));
+              const sharedDemoEnabled =
+                (isDemoSendEnabled() && isSharedMailerConfigured()) || Boolean(sessionUser);
+              if (!gmailAccessToken && !sharedDemoEnabled) {
+                return res.status(401).json({
+                  ok: false,
+                  needs_gmail_oauth: true,
+                  error: 'Sign in with Google, continue with an email code, or set ENABLE_SHARED_DEMO_SEND=true with SMTP credentials configured.',
+                });
+              }
 
       const settings = getRoutingSettings();
       const recipient =
@@ -843,6 +863,57 @@ async function buildExpressApp(): Promise<express.Express> {
       return res.status(502).json({ error: 'Could not verify the Google sign-in. Please try again.' });
     }
   });
+
+  app.post('/api/auth/email/otp/send', authLimiter, async (req: Request, res: Response) => {
+    const result = await sendEmailOtp(String(req.body?.email || ''));
+    if (!result.ok) {
+      return res.status(result.retryAfterSeconds ? 429 : 400).json({
+        ok: false,
+        error: result.error || 'Could not send the sign-in code.',
+        retry_after_seconds: result.retryAfterSeconds,
+      });
+    }
+    return res.json({ ok: true });
+  });
+
+  app.post('/api/auth/email/otp/verify', authLimiter, (req: Request, res: Response) => {
+    const result = verifyEmailOtp(String(req.body?.email || ''), String(req.body?.code || ''));
+    if (!result.ok || !result.user) {
+      return res.status(401).json({ ok: false, error: result.error || 'Invalid code.' });
+    }
+    const { token, expiresAt } = createSessionForUser(result.user);
+        const secure = process.env.NODE_ENV === 'production' || Boolean(req.secure);
+    res.cookie('ig_session', token, {
+      httpOnly: true,
+      sameSite: 'lax',
+      secure,
+      path: '/',
+      maxAge: 7 * 24 * 60 * 60 * 1000,
+    });
+    return res.json({ ok: true, user: result.user, expires_at: expiresAt });
+  });
+
+  app.get('/api/auth/me', (req: Request, res: Response) => {
+    const user = getUserFromSessionToken(getSessionTokenFromRequest(req));
+    return res.json({
+      user: user
+        ? {
+            id: user.id,
+            email: user.email,
+            display_name: user.display_name,
+            provider: user.provider,
+            email_verified: user.email_verified,
+          }
+        : null,
+    });
+  });
+
+  app.post('/api/auth/logout', (req: Request, res: Response) => {
+      destroySession(getSessionTokenFromRequest(req));
+      const secure = process.env.NODE_ENV === 'production' || Boolean(req.secure);
+      res.clearCookie('ig_session', { httpOnly: true, sameSite: 'lax', secure, path: '/' });
+      return res.json({ ok: true });
+    });
 
   app.post('/api/notifications/digest', dispatchLimiter, async (req: Request, res: Response) => {
     const rawSource = String(req.body?.source_mode || 'ALL');

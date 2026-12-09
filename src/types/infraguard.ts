@@ -149,8 +149,10 @@ export interface NotificationLogRecord {
   attempts: number;
   last_attempt_at: string;
   error_message: string | null;
-  payload_preview: string;
-}
+    payload_preview: string;
+    /** smtp | gmail | dry_run when the log was written by the shared-mailer path. */
+    mailer?: string | null;
+  }
 
 export interface ComplianceReportRecord {
   report_id: string;

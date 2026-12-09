@@ -20,7 +20,8 @@ import {
   BRIDGE_MODELS,
   getDeterministicPlaybook,
   SENSOR_REGISTRY,
-} from './config.ts';
+  } from './config.ts';
+  import { isSharedMailerConfigured, sendSharedMailerMessage } from './mailer.ts';
 import {
   acknowledgeAlertInDb,
   findActiveDedupeAlert,
@@ -591,11 +592,59 @@ async function sendGmailViaApi(
     }
     return { ok: true };
   } catch (err: any) {
-    return { ok: false, error: err?.message || 'Gmail network error' };
+      return { ok: false, error: err?.message || 'Gmail network error' };
+    }
   }
-}
 
-export async function sendTelegramMessage(
+  interface SendNotificationEmailOptions {
+    to: string;
+    subject: string;
+    html: string;
+    text: string;
+    gmailAccessToken?: string | null;
+  }
+
+  interface SendNotificationEmailResult {
+    ok: boolean;
+    transport: 'smtp' | 'gmail' | 'none';
+    messageId?: string;
+    error?: string;
+    authError?: boolean;
+  }
+
+  async function sendNotificationEmail(
+    options: SendNotificationEmailOptions
+  ): Promise<SendNotificationEmailResult> {
+    if (isSharedMailerConfigured()) {
+      const result = await sendSharedMailerMessage({
+        to: options.to,
+        subject: options.subject,
+        html: options.html,
+        text: options.text,
+      });
+      return { ...result, transport: 'smtp' };
+    }
+
+    if (options.gmailAccessToken) {
+      const result = await sendGmailViaApi(
+        options.gmailAccessToken,
+        options.to,
+        options.subject,
+        options.html,
+        options.text
+      );
+      return { ...result, transport: 'gmail' };
+    }
+
+    return {
+      ok: false,
+      transport: 'none',
+      error:
+        'No email transport configured. Sign in with Google or configure the shared SMTP sender.',
+    };
+  }
+
+  export async function sendTelegramMessage(
   chatId: string,
   _text: string
 ): Promise<{ ok: boolean; simulated: boolean; retryable: boolean; error?: string }> {
@@ -642,41 +691,54 @@ export async function dispatchAlertNotifications(
   // 2. ESCALATION -> escalation_gmail + Telegram + WhatsApp
   // 3. DUPLICATE_TEST (SIMULATION/DEMO auto runs) -> duplicate_test_gmail (isolated)
   if (profileMode === 'LIVE' && (alert.severity === 'CRITICAL' || options?.forceLive)) {
-      for (const recipient of effectiveTargets) {
-        const deliveryId = `DLV-${Date.now()}-${Math.floor(Math.random() * 10000)}`;
-      if ((settings.dry_run && !options?.forceLive) || !options?.gmailAccessToken) {
-        const log = insertNotificationLog({
-          delivery_id: deliveryId,
-          alert_id: alert.alert_id,
-          digest_id: null,
-          profile_mode: profileMode,
-          channel: 'EMAIL',
-          recipient,
-          status: settings.dry_run && !options?.forceLive ? 'DRY_RUN' : 'QUEUED',
-          attempts: 1,
-          last_attempt_at: nowIso,
-          error_message: settings.dry_run && !options?.forceLive ? null : 'Awaiting Gmail OAuth user session token',
-          payload_preview: `${card.subject} | Ack: ${ackUrl}`,
-        });
-        logs.push(log);
-      } else {
-        const result = await sendGmailViaApi(options.gmailAccessToken, recipient, card.subject, card.html, card.text);
-        const log = insertNotificationLog({
-          delivery_id: deliveryId,
-          alert_id: alert.alert_id,
-          digest_id: null,
-          profile_mode: profileMode,
-          channel: 'EMAIL',
-          recipient,
-          status: result.ok ? 'SENT' : 'FAILED',
-          attempts: 1,
-          last_attempt_at: nowIso,
-          error_message: result.ok ? null : result.error || null,
-          payload_preview: `${card.subject} | Ack: ${ackUrl}`,
-        });
-        logs.push(log);
+      const sharedMailer = isSharedMailerConfigured();
+      const isDryRun = settings.dry_run && !options?.forceLive;
+      const canSend = Boolean(options?.gmailAccessToken) || sharedMailer;
+        for (const recipient of effectiveTargets) {
+          const deliveryId = `DLV-${Date.now()}-${Math.floor(Math.random() * 10000)}`;
+        if (isDryRun || !canSend) {
+          const log = insertNotificationLog({
+            delivery_id: deliveryId,
+            alert_id: alert.alert_id,
+            digest_id: null,
+            profile_mode: profileMode,
+            channel: 'EMAIL',
+            recipient,
+            status: isDryRun ? 'DRY_RUN' : 'QUEUED',
+            attempts: 1,
+            last_attempt_at: nowIso,
+            error_message: isDryRun
+              ? null
+              : 'No Gmail OAuth token and no shared SMTP sender configured',
+            payload_preview: `${card.subject} | Ack: ${ackUrl}`,
+            mailer: null,
+          });
+          logs.push(log);
+        } else {
+          const result = await sendNotificationEmail({
+            to: recipient,
+            subject: card.subject,
+            html: card.html,
+            text: card.text,
+            gmailAccessToken: options?.gmailAccessToken,
+          });
+          const log = insertNotificationLog({
+            delivery_id: deliveryId,
+            alert_id: alert.alert_id,
+            digest_id: null,
+            profile_mode: profileMode,
+            channel: 'EMAIL',
+            recipient,
+            status: result.ok ? 'SENT' : 'FAILED',
+            attempts: 1,
+            last_attempt_at: nowIso,
+            error_message: result.ok ? null : result.error || null,
+            payload_preview: `${card.subject} | Ack: ${ackUrl}`,
+            mailer: result.transport,
+          });
+          logs.push(log);
+        }
       }
-    }
 
     // Telegram simulated/demo fan-out (optional channel)
     const tgId = `DLV-${Date.now()}-${Math.floor(Math.random() * 10000)}`;
@@ -735,40 +797,53 @@ export async function dispatchAlertNotifications(
       settings.escalation_gmail ||
       settings.gmail_recipients[0] ||
       '';
-    if ((!settings.dry_run || options?.forceLive) && options?.gmailAccessToken && escRecipient) {
-      const res = await sendGmailViaApi(options.gmailAccessToken, escRecipient, escSubject, escHtml, escText);
-      logs.push(
-        insertNotificationLog({
-          delivery_id: escId,
-          alert_id: alert.alert_id,
-          digest_id: null,
-          profile_mode: 'ESCALATION',
-          channel: 'EMAIL',
-          recipient: escRecipient,
-          status: res.ok ? 'SENT' : 'FAILED',
-          attempts: 1,
-          last_attempt_at: nowIso,
-          error_message: res.error || null,
-          payload_preview: `${escSubject} | Rule: ${routing.mode} | Ack: ${ackUrl}`,
-        })
-      );
-    } else {
-      logs.push(
-        insertNotificationLog({
-          delivery_id: escId,
-          alert_id: alert.alert_id,
-          digest_id: null,
-          profile_mode: 'ESCALATION',
-          channel: 'EMAIL',
-          recipient: escRecipient || DEFAULT_GMAIL_RECIPIENT,
-          status: settings.dry_run && !options?.forceLive ? 'DRY_RUN' : 'QUEUED',
-          attempts: 1,
-          last_attempt_at: nowIso,
-          error_message: settings.dry_run && !options?.forceLive ? null : 'Sign in with Gmail OAuth to dispatch live managing-team escalation email',
-          payload_preview: `${escSubject} | Rule: ${routing.mode} | Ack: ${ackUrl}`,
-        })
-      );
-    }
+    const sharedMailer = isSharedMailerConfigured();
+        const isDryRun = settings.dry_run && !options?.forceLive;
+        const canSend = Boolean(options?.gmailAccessToken) || sharedMailer;
+        if (!isDryRun && canSend && escRecipient) {
+          const res = await sendNotificationEmail({
+            to: escRecipient,
+            subject: escSubject,
+            html: escHtml,
+            text: escText,
+            gmailAccessToken: options?.gmailAccessToken,
+          });
+          logs.push(
+            insertNotificationLog({
+              delivery_id: escId,
+              alert_id: alert.alert_id,
+              digest_id: null,
+              profile_mode: 'ESCALATION',
+              channel: 'EMAIL',
+              recipient: escRecipient,
+              status: res.ok ? 'SENT' : 'FAILED',
+              attempts: 1,
+              last_attempt_at: nowIso,
+              error_message: res.error || null,
+              payload_preview: `${escSubject} | Rule: ${routing.mode} | Ack: ${ackUrl}`,
+              mailer: res.transport,
+            })
+          );
+        } else {
+          logs.push(
+            insertNotificationLog({
+              delivery_id: escId,
+              alert_id: alert.alert_id,
+              digest_id: null,
+              profile_mode: 'ESCALATION',
+              channel: 'EMAIL',
+              recipient: escRecipient || DEFAULT_GMAIL_RECIPIENT,
+              status: isDryRun ? 'DRY_RUN' : 'QUEUED',
+              attempts: 1,
+              last_attempt_at: nowIso,
+              error_message: isDryRun
+                ? null
+                : 'No Gmail OAuth token and no shared SMTP sender configured',
+              payload_preview: `${escSubject} | Rule: ${routing.mode} | Ack: ${ackUrl}`,
+              mailer: null,
+            })
+          );
+        }
   } else {
     // DUPLICATE_TEST or non-critical simulation/demo -> isolated test profile
     const testId = `DLV-${Date.now()}-${Math.floor(Math.random() * 10000)}`;
@@ -1124,42 +1199,55 @@ export async function dispatchBatchedDigest(options: {
         : [settings.duplicate_test_gmail];
 
   for (const recipient of targets) {
-    const deliveryId = `DLV-${Date.now()}-${Math.floor(Math.random() * 10000)}`;
-    if (options.sendLive && !settings.dry_run && options.gmailAccessToken) {
-      const res = await sendGmailViaApi(options.gmailAccessToken, recipient, digest.subject, digest.html, digest.text);
-      logs.push(
-        insertNotificationLog({
-          delivery_id: deliveryId,
-          alert_id: null,
-          digest_id: digest.digestId,
-          profile_mode: profileMode,
-          channel: 'EMAIL',
-          recipient,
-          status: res.ok ? 'SENT' : 'FAILED',
-          attempts: 1,
-          last_attempt_at: nowIso,
-          error_message: res.error || null,
-          payload_preview: digest.text.slice(0, 320),
-        })
-      );
-    } else {
-      logs.push(
-        insertNotificationLog({
-          delivery_id: deliveryId,
-          alert_id: null,
-          digest_id: digest.digestId,
-          profile_mode: profileMode,
-          channel: 'EMAIL',
-          recipient,
-          status: 'DRY_RUN',
-          attempts: 1,
-          last_attempt_at: nowIso,
-          error_message: null,
-          payload_preview: digest.text.slice(0, 320),
-        })
-      );
+      const deliveryId = `DLV-${Date.now()}-${Math.floor(Math.random() * 10000)}`;
+      const shouldSend = Boolean(options.sendLive) && !settings.dry_run;
+      const sharedMailer = isSharedMailerConfigured();
+      const canSend = Boolean(options.gmailAccessToken) || sharedMailer;
+      if (shouldSend && canSend) {
+        const res = await sendNotificationEmail({
+          to: recipient,
+          subject: digest.subject,
+          html: digest.html,
+          text: digest.text,
+          gmailAccessToken: options.gmailAccessToken,
+        });
+        logs.push(
+          insertNotificationLog({
+            delivery_id: deliveryId,
+            alert_id: null,
+            digest_id: digest.digestId,
+            profile_mode: profileMode,
+            channel: 'EMAIL',
+            recipient,
+            status: res.ok ? 'SENT' : 'FAILED',
+            attempts: 1,
+            last_attempt_at: nowIso,
+            error_message: res.error || null,
+            payload_preview: digest.text.slice(0, 320),
+            mailer: res.transport,
+          })
+        );
+      } else {
+        logs.push(
+          insertNotificationLog({
+            delivery_id: deliveryId,
+            alert_id: null,
+            digest_id: digest.digestId,
+            profile_mode: profileMode,
+            channel: 'EMAIL',
+            recipient,
+            status: shouldSend ? 'QUEUED' : 'DRY_RUN',
+            attempts: 1,
+            last_attempt_at: nowIso,
+            error_message: shouldSend
+              ? 'No Gmail OAuth token and no shared SMTP sender configured'
+              : null,
+            payload_preview: digest.text.slice(0, 320),
+            mailer: null,
+          })
+        );
+      }
     }
-  }
 
   broadcastSse('notification_dispatched', { logs });
   return { ...digest, logs };
