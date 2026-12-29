@@ -1348,6 +1348,7 @@ export const BridgeDigitalTwin3D: React.FC<BridgeDigitalTwin3DProps> = ({ bridge
 		let isContainerVisible = true;
 		let isLoopScheduled = false;
 		let simTime = 0;
+	let lastMeshSyncKey = "";
 		const clock = new Clock();
 		let lastTelemetryVisualKey = "";
 		let avgFrameMs = 16.6;
@@ -1638,12 +1639,23 @@ export const BridgeDigitalTwin3D: React.FC<BridgeDigitalTwin3DProps> = ({ bridge
 				if (_vecTmp.copy(activeCamera.position).distanceTo(_targetPos) < .08) presetTriggerRef.current = null;
 			}
 			meshController.group.visible = props.showMeshNetwork;
-			if (props.showMeshNetwork) {
-				meshController.sync(props.meshSnapshot ?? null, props.sensors, props.selectedMeshNodeId, props.darkMode);
-				meshController.update(rawDelta, simTime, props.playbackPaused, prefersReducedMotion);
-			}
-			controls.update();
-			renderer.render(scene, activeCamera);
+						if (props.showMeshNetwork) {
+							const meshSignature = [
+								props.meshSnapshot?.state.updated_at || '',
+								props.meshSnapshot?.nodes.length || 0,
+								props.meshSnapshot?.packets.length || 0,
+								props.meshSnapshot?.packets[0]?.packet_id || '',
+								props.selectedMeshNodeId || '',
+								props.darkMode ? 'dark' : 'light',
+							].join('|');
+							if (meshSignature !== lastMeshSyncKey) {
+								meshController.sync(props.meshSnapshot ?? null, props.sensors, props.selectedMeshNodeId, props.darkMode);
+								lastMeshSyncKey = meshSignature;
+							}
+							meshController.update(rawDelta, simTime, props.playbackPaused, prefersReducedMotion);
+						}
+						controls.update();
+						renderer.render(scene, activeCamera);
 			if (props.showLabels && props.showSensors && container) {
 				const w = container.clientWidth || 800;
 				const h = container.clientHeight || 480;
