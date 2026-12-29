@@ -167,7 +167,7 @@ for (const tpl of MESH_NODE_TEMPLATES) {
 }
 
 db.exec(`
-  CREATE TABLE IF NOT EXISTS mesh_state (
+  CREATE TABLE IF NOT EXISTS bridge_mesh_state (
     bridge_id TEXT PRIMARY KEY,
     mode TEXT NOT NULL CHECK (mode IN ('NORMAL', 'FAILOVER', 'FLUSHING')),
     base_station_online INTEGER NOT NULL DEFAULT 1,
@@ -187,7 +187,7 @@ db.exec(`
     updated_at TEXT NOT NULL
   );
 
-  CREATE TABLE IF NOT EXISTS mesh_nodes (
+  CREATE TABLE IF NOT EXISTS bridge_mesh_nodes (
     bridge_id TEXT NOT NULL,
     node_id TEXT NOT NULL,
     label TEXT NOT NULL,
@@ -211,7 +211,7 @@ db.exec(`
     PRIMARY KEY (bridge_id, node_id)
   );
 
-  CREATE TABLE IF NOT EXISTS mesh_packets (
+  CREATE TABLE IF NOT EXISTS bridge_mesh_packets (
     packet_id TEXT PRIMARY KEY,
     bridge_id TEXT NOT NULL,
     origin_sensor_id TEXT NOT NULL,
@@ -234,10 +234,10 @@ db.exec(`
     verified_at TEXT
   );
 
-  CREATE INDEX IF NOT EXISTS idx_mesh_packets_bridge ON mesh_packets (bridge_id, created_at DESC);
-  CREATE INDEX IF NOT EXISTS idx_mesh_packets_status ON mesh_packets (bridge_id, delivery_status, created_at ASC);
+  CREATE INDEX IF NOT EXISTS idx_bridge_mesh_packets_bridge ON bridge_mesh_packets (bridge_id, created_at DESC);
+  CREATE INDEX IF NOT EXISTS idx_bridge_mesh_packets_status ON bridge_mesh_packets (bridge_id, delivery_status, created_at ASC);
 
-  CREATE TABLE IF NOT EXISTS mesh_events (
+  CREATE TABLE IF NOT EXISTS bridge_mesh_events (
     event_id TEXT PRIMARY KEY,
     bridge_id TEXT NOT NULL,
     event_type TEXT NOT NULL,
@@ -248,7 +248,7 @@ db.exec(`
     created_at TEXT NOT NULL
   );
 
-  CREATE INDEX IF NOT EXISTS idx_mesh_events_bridge ON mesh_events (bridge_id, created_at DESC);
+  CREATE INDEX IF NOT EXISTS idx_bridge_mesh_events_bridge ON bridge_mesh_events (bridge_id, created_at DESC);
 `);
 
 let broadcastFn: ((event: string, data: unknown) => void) | null = null;
@@ -482,7 +482,7 @@ function insertMeshEvent(params: {
   const event_id = `MEV-${Date.now().toString(36).toUpperCase()}-${crypto.randomUUID().slice(0, 5).toUpperCase()}`;
   const snapshot = params.score_snapshot ?? [];
   db.prepare(
-    `INSERT INTO mesh_events (event_id, bridge_id, event_type, title, detail, actor, score_snapshot_json, created_at)
+    `INSERT INTO bridge_mesh_events (event_id, bridge_id, event_type, title, detail, actor, score_snapshot_json, created_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
   ).run(
     event_id,
@@ -496,9 +496,9 @@ function insertMeshEvent(params: {
   );
   // Keep latest 120 events per bridge
   db.prepare(
-    `DELETE FROM mesh_events
+    `DELETE FROM bridge_mesh_events
      WHERE bridge_id = ? AND event_id NOT IN (
-       SELECT event_id FROM mesh_events WHERE bridge_id = ? ORDER BY created_at DESC LIMIT 120
+       SELECT event_id FROM bridge_mesh_events WHERE bridge_id = ? ORDER BY created_at DESC LIMIT 120
      )`
   ).run(params.bridge_id, params.bridge_id);
   return {
@@ -516,26 +516,26 @@ function insertMeshEvent(params: {
 function readNodes(bridgeId: string): MeshNodeRecord[] {
   const rows = db
     .prepare(
-      `SELECT * FROM mesh_nodes WHERE bridge_id = ? ORDER BY is_base_station DESC, node_id ASC`
+      `SELECT * FROM bridge_mesh_nodes WHERE bridge_id = ? ORDER BY is_base_station DESC, node_id ASC`
     )
     .all(bridgeId);
   return rows.map(mapNodeRow);
 }
 
 function readState(bridgeId: string): MeshStateRecord | null {
-  const row = db.prepare(`SELECT * FROM mesh_state WHERE bridge_id = ?`).get(bridgeId);
+  const row = db.prepare(`SELECT * FROM bridge_mesh_state WHERE bridge_id = ?`).get(bridgeId);
   return row ? mapStateRow(row) : null;
 }
 
 function recountBuffersAndTotals(bridgeId: string, nowIso: string): { buffered: number; delivered: number; flushed: number; verified: number } {
   const bufferedRow = db
-    .prepare(`SELECT COUNT(*) AS c FROM mesh_packets WHERE bridge_id = ? AND delivery_status = 'BUFFERED'`)
+    .prepare(`SELECT COUNT(*) AS c FROM bridge_mesh_packets WHERE bridge_id = ? AND delivery_status = 'BUFFERED'`)
     .get(bridgeId) as { c: number };
   const buffered = Number(bufferedRow?.c || 0);
 
   const byNode = db
     .prepare(
-      `SELECT buffered_by_node_id, COUNT(*) AS c FROM mesh_packets
+      `SELECT buffered_by_node_id, COUNT(*) AS c FROM bridge_mesh_packets
        WHERE bridge_id = ? AND delivery_status = 'BUFFERED' AND buffered_by_node_id IS NOT NULL
        GROUP BY buffered_by_node_id`
     )
@@ -543,7 +543,7 @@ function recountBuffersAndTotals(bridgeId: string, nowIso: string): { buffered: 
   const countMap = new Map(byNode.map((r) => [r.buffered_by_node_id, Number(r.c || 0)]));
 
   const nodes = readNodes(bridgeId);
-  const updateBuf = db.prepare(`UPDATE mesh_nodes SET packets_buffered = ?, updated_at = ? WHERE bridge_id = ? AND node_id = ?`);
+  const updateBuf = db.prepare(`UPDATE bridge_mesh_nodes SET packets_buffered = ?, updated_at = ? WHERE bridge_id = ? AND node_id = ?`);
   for (const n of nodes) {
     updateBuf.run(countMap.get(n.node_id) || 0, nowIso, bridgeId, n.node_id);
   }
@@ -552,15 +552,15 @@ function recountBuffersAndTotals(bridgeId: string, nowIso: string): { buffered: 
   const delivered = st?.total_delivered ?? 0;
   const flushed = st?.total_flushed ?? 0;
   const verified = st?.total_verified ?? 0;
-  db.prepare(`UPDATE mesh_state SET buffered_count = ?, updated_at = ? WHERE bridge_id = ?`).run(buffered, nowIso, bridgeId);
+  db.prepare(`UPDATE bridge_mesh_state SET buffered_count = ?, updated_at = ? WHERE bridge_id = ?`).run(buffered, nowIso, bridgeId);
   return { buffered, delivered, flushed, verified };
 }
 
 function pruneOldPackets(bridgeId: string) {
   db.prepare(
-    `DELETE FROM mesh_packets
+    `DELETE FROM bridge_mesh_packets
      WHERE bridge_id = ? AND delivery_status != 'BUFFERED' AND packet_id NOT IN (
-       SELECT packet_id FROM mesh_packets
+       SELECT packet_id FROM bridge_mesh_packets
        WHERE bridge_id = ? AND delivery_status != 'BUFFERED'
        ORDER BY created_at DESC LIMIT 240
      )`
@@ -584,7 +584,7 @@ export function ensureMeshInitialized(bridgeId: string): void {
 
   if (!existing) {
     db.prepare(
-      `INSERT INTO mesh_state (
+      `INSERT INTO bridge_mesh_state (
         bridge_id, mode, base_station_online, fault_cause, fault_detail,
         weather_auto_failover, election_mode, active_master_id, sub_master_id, manual_sub_master_id,
         buffered_count, last_flush_count, last_flush_at, total_delivered, total_flushed, total_verified, updated_at
@@ -595,7 +595,7 @@ export function ensureMeshInitialized(bridgeId: string): void {
   const existingNodes = readNodes(safeId);
   if (existingNodes.length < MESH_NODE_TEMPLATES.length) {
     const insertNode = db.prepare(
-      `INSERT OR IGNORE INTO mesh_nodes (
+      `INSERT OR IGNORE INTO bridge_mesh_nodes (
         bridge_id, node_id, label, short_label, zone_id, is_base_station,
         sensor_ids_json, position_3d_json, role, online, battery_pct, rssi_dbm, snr_db,
         spreading_factor, frequency_mhz, election_score, last_seq, packets_sent, packets_buffered, updated_at
@@ -627,7 +627,7 @@ export function ensureMeshInitialized(bridgeId: string): void {
   }
 
   const pktCountRow = db
-    .prepare(`SELECT COUNT(*) AS c FROM mesh_packets WHERE bridge_id = ?`)
+    .prepare(`SELECT COUNT(*) AS c FROM bridge_mesh_packets WHERE bridge_id = ?`)
     .get(safeId) as { c: number };
   if (Number(pktCountRow?.c || 0) === 0) {
     // Seed one baseline checksum-verified packet per bridge node so the ledger reflects an active mesh immediately
@@ -721,7 +721,7 @@ function recordSingleMeshPacket(params: {
   const verifiedAt = deliveryStatus === 'DELIVERED_VERIFIED' ? nowIso : null;
 
   db.prepare(
-    `INSERT INTO mesh_packets (
+    `INSERT INTO bridge_mesh_packets (
       packet_id, bridge_id, origin_sensor_id, origin_node_id, seq_num, hop_path_json,
       frequency_band, spreading_factor, rssi_dbm, snr_db, airtime_ms,
       payload_summary, payload_json, checksum_sha256,
@@ -754,22 +754,22 @@ function recordSingleMeshPacket(params: {
   const nextBattery = Number(Math.max(25, origin.battery_pct - 0.01).toFixed(2));
   const nextScore = computeElectionScore(origin.rssi_dbm, origin.snr_db, nextBattery);
   db.prepare(
-    `UPDATE mesh_nodes SET last_seq = ?, packets_sent = packets_sent + 1, battery_pct = ?, election_score = ?, updated_at = ?
+    `UPDATE bridge_mesh_nodes SET last_seq = ?, packets_sent = packets_sent + 1, battery_pct = ?, election_score = ?, updated_at = ?
      WHERE bridge_id = ? AND node_id = ?`
   ).run(nextSeq, nextBattery, nextScore, nowIso, safeId, origin.node_id);
 
   if (deliveryStatus === 'BUFFERED') {
     db.prepare(
-      `UPDATE mesh_state SET buffered_count = buffered_count + 1, updated_at = ? WHERE bridge_id = ?`
+      `UPDATE bridge_mesh_state SET buffered_count = buffered_count + 1, updated_at = ? WHERE bridge_id = ?`
     ).run(nowIso, safeId);
     if (bufferedBy) {
       db.prepare(
-        `UPDATE mesh_nodes SET packets_buffered = packets_buffered + 1, updated_at = ? WHERE bridge_id = ? AND node_id = ?`
+        `UPDATE bridge_mesh_nodes SET packets_buffered = packets_buffered + 1, updated_at = ? WHERE bridge_id = ? AND node_id = ?`
       ).run(nowIso, safeId, bufferedBy);
     }
   } else if (deliveryStatus === 'DELIVERED_VERIFIED') {
     db.prepare(
-      `UPDATE mesh_state SET total_delivered = total_delivered + 1, total_verified = total_verified + 1, updated_at = ? WHERE bridge_id = ?`
+      `UPDATE bridge_mesh_state SET total_delivered = total_delivered + 1, total_verified = total_verified + 1, updated_at = ? WHERE bridge_id = ?`
     ).run(nowIso, safeId);
   }
 
@@ -928,7 +928,7 @@ function updateNodeRadioForFault(bridgeId: string, faultCause: MeshFaultCause, n
   const currentNodes = readNodes(bridgeId);
   const currentById = new Map(currentNodes.map((n) => [n.node_id, n]));
   const stmt = db.prepare(
-    `UPDATE mesh_nodes SET rssi_dbm = ?, snr_db = ?, spreading_factor = ?, election_score = ?, updated_at = ?
+    `UPDATE bridge_mesh_nodes SET rssi_dbm = ?, snr_db = ?, spreading_factor = ?, election_score = ?, updated_at = ?
      WHERE bridge_id = ? AND node_id = ?`
   );
   for (const tpl of MESH_NODE_TEMPLATES) {
@@ -945,7 +945,7 @@ function updateNodeRadioForFault(bridgeId: string, faultCause: MeshFaultCause, n
 function applyNodeRoles(bridgeId: string, baseOnline: boolean, subMasterId: string | null, nowIso: string) {
   const nodes = readNodes(bridgeId);
   const stmt = db.prepare(
-    `UPDATE mesh_nodes SET role = ?, online = ?, updated_at = ? WHERE bridge_id = ? AND node_id = ?`
+    `UPDATE bridge_mesh_nodes SET role = ?, online = ?, updated_at = ? WHERE bridge_id = ? AND node_id = ?`
   );
   for (const n of nodes) {
     if (n.is_base_station) {
@@ -967,13 +967,13 @@ function finishFlushToNormal(bridgeId: string, flushedCount: number, failedCount
 
   // Drain any packets that arrived during the brief FLUSHING handover window so none are stranded in NORMAL mode
   const stragglers = db
-    .prepare(`SELECT * FROM mesh_packets WHERE bridge_id = ? AND delivery_status = 'BUFFERED' ORDER BY created_at ASC`)
+    .prepare(`SELECT * FROM bridge_mesh_packets WHERE bridge_id = ? AND delivery_status = 'BUFFERED' ORDER BY created_at ASC`)
     .all(bridgeId) as any[];
   let extraFlushed = 0;
   let extraFailed = 0;
   if (stragglers.length > 0) {
     const updatePkt = db.prepare(
-      `UPDATE mesh_packets
+      `UPDATE bridge_mesh_packets
        SET delivery_status = ?, verification_status = ?, hop_path_json = ?, flushed_at = ?, verified_at = ?
        WHERE packet_id = ?`
     );
@@ -993,7 +993,7 @@ function finishFlushToNormal(bridgeId: string, flushedCount: number, failedCount
     }
     if (extraFlushed > 0) {
       db.prepare(
-        `UPDATE mesh_state SET total_flushed = total_flushed + ?, total_verified = total_verified + ? WHERE bridge_id = ?`
+        `UPDATE bridge_mesh_state SET total_flushed = total_flushed + ?, total_verified = total_verified + ? WHERE bridge_id = ?`
       ).run(extraFlushed, extraFlushed, bridgeId);
     }
   }
@@ -1003,7 +1003,7 @@ function finishFlushToNormal(bridgeId: string, flushedCount: number, failedCount
   updateNodeRadioForFault(bridgeId, 'NONE', nowIso);
   applyNodeRoles(bridgeId, true, null, nowIso);
   db.prepare(
-    `UPDATE mesh_state
+    `UPDATE bridge_mesh_state
      SET mode = 'NORMAL', fault_cause = 'NONE',
          fault_detail = 'Nominal — all bridge slave nodes reporting to Land Base Station.',
          active_master_id = ?, sub_master_id = NULL,
@@ -1065,7 +1065,7 @@ export function setBaseStationStatus(
 
     applyNodeRoles(safeId, false, subMasterId, nowIso);
     db.prepare(
-      `UPDATE mesh_state
+      `UPDATE bridge_mesh_state
        SET mode = 'FAILOVER', base_station_online = 0, fault_cause = ?, fault_detail = ?,
            active_master_id = ?, sub_master_id = ?, updated_at = ?
        WHERE bridge_id = ?`
@@ -1074,7 +1074,7 @@ export function setBaseStationStatus(
     // If any packets were previously buffered on a different node, migrate them to the newly elected sub-master
     if (subMasterId) {
       db.prepare(
-        `UPDATE mesh_packets SET buffered_by_node_id = ? WHERE bridge_id = ? AND delivery_status = 'BUFFERED'`
+        `UPDATE bridge_mesh_packets SET buffered_by_node_id = ? WHERE bridge_id = ? AND delivery_status = 'BUFFERED'`
       ).run(subMasterId, safeId);
     }
     recountBuffersAndTotals(safeId, nowIso);
@@ -1117,7 +1117,7 @@ export function setBaseStationStatus(
   const prevSubMaster = state.sub_master_id;
   const bufferedRows = db
     .prepare(
-      `SELECT * FROM mesh_packets WHERE bridge_id = ? AND delivery_status = 'BUFFERED' ORDER BY created_at ASC`
+      `SELECT * FROM bridge_mesh_packets WHERE bridge_id = ? AND delivery_status = 'BUFFERED' ORDER BY created_at ASC`
     )
     .all(safeId) as any[];
 
@@ -1126,7 +1126,7 @@ export function setBaseStationStatus(
   const flushedIds: string[] = [];
 
   const updatePkt = db.prepare(
-    `UPDATE mesh_packets
+    `UPDATE bridge_mesh_packets
      SET delivery_status = ?, verification_status = ?, hop_path_json = ?, flushed_at = ?, verified_at = ?
      WHERE packet_id = ?`
   );
@@ -1149,7 +1149,7 @@ export function setBaseStationStatus(
 
   if (flushedCount > 0) {
     db.prepare(
-      `UPDATE mesh_state
+      `UPDATE bridge_mesh_state
        SET total_flushed = total_flushed + ?, total_verified = total_verified + ?,
            last_flush_count = ?, last_flush_at = ?, updated_at = ?
        WHERE bridge_id = ?`
@@ -1169,14 +1169,14 @@ export function setBaseStationStatus(
   });
 
   if (options.immediateFlush || flushedCount === 0) {
-    db.prepare(`UPDATE mesh_state SET base_station_online = 1, updated_at = ? WHERE bridge_id = ?`).run(nowIso, safeId);
+    db.prepare(`UPDATE bridge_mesh_state SET base_station_online = 1, updated_at = ? WHERE bridge_id = ?`).run(nowIso, safeId);
     finishFlushToNormal(safeId, flushedCount, failedCount, prevSubMaster, actor);
     return getMeshSnapshot(safeId);
   }
 
   // Brief visible FLUSHING state so the 3D viewport displays the cyan burst before handing Master back
   db.prepare(
-    `UPDATE mesh_state
+    `UPDATE bridge_mesh_state
      SET mode = 'FLUSHING', base_station_online = 1,
          fault_detail = ?, active_master_id = ?, buffered_count = 0, updated_at = ?
      WHERE bridge_id = ?`
@@ -1188,7 +1188,7 @@ export function setBaseStationStatus(
   );
 
   // Temporarily show base station online as MASTER while sub-master completes handover
-  db.prepare(`UPDATE mesh_nodes SET role = 'MASTER', online = 1, updated_at = ? WHERE bridge_id = ? AND node_id = ?`).run(
+  db.prepare(`UPDATE bridge_mesh_nodes SET role = 'MASTER', online = 1, updated_at = ? WHERE bridge_id = ? AND node_id = ?`).run(
     nowIso,
     safeId,
     BASE_STATION_NODE_ID
@@ -1232,12 +1232,12 @@ export function setSubstituteMasterOverride(
       applyNodeRoles(safeId, false, nextSubMaster, nowIso);
       if (nextSubMaster) {
         db.prepare(
-          `UPDATE mesh_packets SET buffered_by_node_id = ? WHERE bridge_id = ? AND delivery_status = 'BUFFERED'`
+          `UPDATE bridge_mesh_packets SET buffered_by_node_id = ? WHERE bridge_id = ? AND delivery_status = 'BUFFERED'`
         ).run(nextSubMaster, safeId);
       }
     }
     db.prepare(
-      `UPDATE mesh_state SET election_mode = 'AUTO', manual_sub_master_id = NULL, sub_master_id = ?, active_master_id = ?, updated_at = ?
+      `UPDATE bridge_mesh_state SET election_mode = 'AUTO', manual_sub_master_id = NULL, sub_master_id = ?, active_master_id = ?, updated_at = ?
        WHERE bridge_id = ?`
     ).run(
       !state.base_station_online ? nextSubMaster : null,
@@ -1272,7 +1272,7 @@ export function setSubstituteMasterOverride(
 
   const inFailover = !state.base_station_online;
   db.prepare(
-    `UPDATE mesh_state
+    `UPDATE bridge_mesh_state
      SET election_mode = 'MANUAL', manual_sub_master_id = ?,
          sub_master_id = ?, active_master_id = ?, updated_at = ?
      WHERE bridge_id = ?`
@@ -1287,7 +1287,7 @@ export function setSubstituteMasterOverride(
   if (inFailover) {
     applyNodeRoles(safeId, false, target.node_id, nowIso);
     db.prepare(
-      `UPDATE mesh_packets SET buffered_by_node_id = ? WHERE bridge_id = ? AND delivery_status = 'BUFFERED'`
+      `UPDATE bridge_mesh_packets SET buffered_by_node_id = ? WHERE bridge_id = ? AND delivery_status = 'BUFFERED'`
     ).run(target.node_id, safeId);
   }
   const counts = recountBuffersAndTotals(safeId, nowIso);
@@ -1314,7 +1314,7 @@ export function setWeatherAutoFailover(bridgeId: string, enabled: boolean): Mesh
   const safeId = normalizeBridgeId(bridgeId);
   ensureMeshInitialized(safeId);
   const nowIso = new Date().toISOString();
-  db.prepare(`UPDATE mesh_state SET weather_auto_failover = ?, updated_at = ? WHERE bridge_id = ?`).run(
+  db.prepare(`UPDATE bridge_mesh_state SET weather_auto_failover = ?, updated_at = ? WHERE bridge_id = ?`).run(
     enabled ? 1 : 0,
     nowIso,
     safeId
@@ -1388,10 +1388,10 @@ export function getMeshSnapshot(
   const state = readState(safeId)!;
   const nodes = readNodes(safeId);
   const packetRows = db
-    .prepare(`SELECT * FROM mesh_packets WHERE bridge_id = ? ORDER BY created_at DESC LIMIT ?`)
+    .prepare(`SELECT * FROM bridge_mesh_packets WHERE bridge_id = ? ORDER BY created_at DESC LIMIT ?`)
     .all(safeId, packetLimit);
   const eventRows = db
-    .prepare(`SELECT * FROM mesh_events WHERE bridge_id = ? ORDER BY created_at DESC LIMIT ?`)
+    .prepare(`SELECT * FROM bridge_mesh_events WHERE bridge_id = ? ORDER BY created_at DESC LIMIT ?`)
     .all(safeId, eventLimit);
 
   return {
@@ -1412,7 +1412,7 @@ export function verifyStoredMeshPacket(packetId: string): {
 } {
   const trimmed = String(packetId || '').trim().slice(0, 80);
   if (!trimmed) return { ok: false, error: 'packet_id is required.' };
-  const row = db.prepare(`SELECT * FROM mesh_packets WHERE packet_id = ?`).get(trimmed) as any;
+  const row = db.prepare(`SELECT * FROM bridge_mesh_packets WHERE packet_id = ?`).get(trimmed) as any;
   if (!row) return { ok: false, error: 'Packet not found.' };
   const packet = mapPacketRow(row);
   const checksum_valid = verifyPacketChecksum(packet.payload_json, packet.checksum_sha256);
