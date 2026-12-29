@@ -1591,7 +1591,22 @@ export default function App() {
               onSaveSettings={handleSaveSettings}
               onResetDemo={handleResetDemo}
               onSendRealtimeEmail={handleSendRealtimeEmail}
-              emailNotice={emailNotice}
+                            gmailUser={emailSessionUser}
+                            gmailTokenActive={Boolean(emailSessionUser)}
+                            gmailDbUser={null}
+                            gmailDbError={null}
+                            gmailDbSaving={false}
+                            onSignInGmail={() => openEmailSignIn()}
+                            onSignOutGmail={async () => {
+                                            try {
+                                              await fetch('/api/auth/logout', { method: 'POST', credentials: 'include' });
+                                            } catch {
+                                              // Ignore logout failures; the local session reset still runs below.
+                                            }
+                                            setEmailSessionUser(null);
+                                          }}
+                                          gmailAuthError={emailNotice}
+                                          emailNotice={emailNotice}
               emailDispatchReady={emailDispatchReady}
               initialSubTab={settingsSubTab}
               initialSubTabKey={settingsSubTabKey}

@@ -41,7 +41,9 @@ import {
   AlertKpis,
   AlertRecord,
   BridgeModel,
-  OperatorRole,
+    MeshFaultCause,
+    MeshSnapshot,
+    OperatorRole,
   ScenarioDefinition,
   SensorDefinition,
   SourceMode,
@@ -81,8 +83,13 @@ interface OverviewAndTwinViewProps {
   onEscalateNow?: (alertId: string) => Promise<void>;
   isTriggering: string | null;
   darkMode: boolean;
-  mqttConnected?: boolean;
-}
+    mqttConnected?: boolean;
+    meshSnapshot?: MeshSnapshot | null;
+    onMeshSetBaseStation?: (online: boolean, cause?: MeshFaultCause) => Promise<unknown>;
+    onMeshSetSubMaster?: (nodeId: string | null) => Promise<unknown>;
+    onMeshSendTestPacket?: (nodeId?: string) => Promise<unknown>;
+    onOpenMeshTab?: () => void;
+  }
 
 const SPEEDS = [0.25, 0.5, 1, 2, 5, 10];
 

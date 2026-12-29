@@ -17,10 +17,11 @@ interface DataFlowAndHardwareViewProps {
     last_error: string | null;
   };
   syncManifest?: SyncManifest | null;
-  onOrganizeAndSync?: () => Promise<void>;
-  onIngestRawLine: (rawLine: string) => Promise<void>;
-  onConnectMqtt: (brokerUrl: string, topic: string) => Promise<void>;
-}
+    emailDispatchReady: boolean;
+    onOrganizeAndSync?: () => Promise<void>;
+    onIngestRawLine: (rawLine: string) => Promise<void>;
+    onConnectMqtt: (brokerUrl: string, topic: string) => Promise<void>;
+  }
 
 const PIPELINE_STAGES = [
   { step: '01', name: 'Ingest & Poll', desc: 'ESP32 Web Serial/MQTT (infraguard/sensors) · Node-RED · n8n' },

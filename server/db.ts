@@ -1144,8 +1144,20 @@ export function upsertGoogleUser(profile: GoogleProfile): GoogleUserRecord {
   }
 
   export function deleteEmailSession(tokenHash: string): void {
-    db.prepare('DELETE FROM email_sessions WHERE token_hash = ?').run(tokenHash);
-  }
+      db.prepare('DELETE FROM email_sessions WHERE token_hash = ?').run(tokenHash);
+    }
+
+    export function countActiveEmailSessions(): number {
+      const row = db
+        .prepare('SELECT COUNT(*) AS count FROM email_sessions WHERE expires_at > ?')
+        .get(new Date().toISOString()) as { count: number } | undefined;
+      return row?.count ?? 0;
+    }
+
+    export function revokeAllEmailSessions(): number {
+      const info = db.prepare('DELETE FROM email_sessions').run();
+      return info.changes;
+    }
 
   export function updateRoutingSettings(patch: Partial<RoutingSettings>): RoutingSettings {
   const current = getRoutingSettings();
