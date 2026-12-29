@@ -10,14 +10,20 @@ export class MeshNetwork3DController {
   group = new THREE.Group();
   pickables: THREE.Object3D[] = [];
   private nodeObjects = new Map<string, THREE.Object3D>();
+  private packetFlows: Array<{ sprite: THREE.Sprite; curve: THREE.CatmullRomCurve3; phase: number }> = [];
 
   update(
     _delta: number,
-    _simTime: number,
-    _paused: boolean,
-    _reducedMotion: boolean
+    simTime: number,
+    paused: boolean,
+    reducedMotion: boolean
   ): void {
-    // Static mesh presentation; optional gentle pulse is applied by the parent render loop.
+    if (paused || reducedMotion) return;
+    for (const flow of this.packetFlows) {
+      const cycle = 3.4;
+      const t = ((simTime / cycle + flow.phase) % 1 + 1) % 1;
+      flow.sprite.position.copy(flow.curve.getPoint(t));
+    }
   }
 
   getNodeAnchorPosition(nodeId: string, out: THREE.Vector3): boolean {
@@ -49,6 +55,7 @@ export class MeshNetwork3DController {
     this.group.clear();
     this.pickables = [];
     this.nodeObjects.clear();
+    this.packetFlows = [];
     if (!snapshot) return;
 
     const nodes = snapshot.nodes || [];
@@ -89,26 +96,56 @@ export class MeshNetwork3DController {
       }
     }
 
-    // Draw the most recent verified paths so the twin shows how packets traverse the mesh.
-    const paths = snapshot.packets
-      .slice()
-      .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))
-      .slice(0, 8);
-    for (const packet of paths) {
-      const path = packet.hop_path || [];
-      for (let i = 0; i < path.length - 1; i += 1) {
-        const a = positions.get(path[i]);
-        const b = positions.get(path[i + 1]);
+    // Replay live traffic only. During failover the base is offline, so older
+        // paths through it are history — replaying them makes packets look like
+        // they are still routing to a dead base. Show buffered packets only,
+        // cut off at the node holding them.
+        const offlineBases = new Set(
+          (snapshot.nodes || [])
+            .filter((n) => n.is_base_station && n.online === false)
+            .map((n) => n.node_id)
+        );
+        const isolated = offlineBases.size > 0 || snapshot.state?.base_station_online === false;
+        const ranked = snapshot.packets
+          .slice()
+          .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
+        const paths = (isolated ? ranked.filter((p) => p.delivery_status === 'BUFFERED') : ranked).slice(0, 8);
+        for (const packet of paths) {
+          let hopPath = packet.hop_path || [];
+          if (packet.delivery_status === 'BUFFERED' && packet.buffered_by_node_id) {
+            const idx = hopPath.indexOf(packet.buffered_by_node_id);
+            if (idx >= 0) hopPath = hopPath.slice(0, idx + 1);
+          }
+          if (isolated && hopPath.some((id) => offlineBases.has(id))) continue;
+      const points: THREE.Vector3[] = [];
+      for (let i = 0; i < hopPath.length - 1; i += 1) {
+        const a = positions.get(hopPath[i]);
+        const b = positions.get(hopPath[i + 1]);
         if (!a || !b) continue;
-        const mid = a.clone().add(b).multiplyScalar(0.5);
-        mid.y += 0.35;
         const start = a.clone().add(new THREE.Vector3(0, 0.3, 0));
         const end = b.clone().add(new THREE.Vector3(0, 0.3, 0));
-        const curve = new THREE.QuadraticBezierCurve3(start, mid, end);
-        const geo = new THREE.BufferGeometry().setFromPoints(curve.getPoints(12));
-        const line = new THREE.Line(geo, new THREE.LineBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.55 }));
-        this.group.add(line);
+        const mid = a.clone().add(b).multiplyScalar(0.5);
+        mid.y += 0.35;
+        points.push(start, mid, end);
       }
+      const unique = points.filter((p, i) => i === 0 || p.distanceToSquared(points[i - 1]) > 1e-6);
+      if (unique.length < 2) continue;
+
+      const color = packet.delivery_status === 'BUFFERED'
+        ? 0xf59e0b
+        : packet.delivery_status === 'DROPPED'
+          ? 0xef4444
+          : 0x38bdf8;
+      const curve = new THREE.CatmullRomCurve3(unique);
+      const geo = new THREE.BufferGeometry().setFromPoints(curve.getPoints(28));
+      const line = new THREE.Line(geo, new THREE.LineBasicMaterial({ color, transparent: true, opacity: 0.55 }));
+      this.group.add(line);
+
+      const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ color, transparent: true, opacity: 0.95, depthTest: false }));
+      sprite.scale.set(0.16, 0.16, 1);
+      sprite.position.copy(unique[0]);
+      this.group.add(sprite);
+      this.packetFlows.push({ sprite, curve, phase: (this.packetFlows.length % 5) * 0.17 });
     }
 
     // Tiny sensor markers make the mesh anchors meaningful in the scene.
