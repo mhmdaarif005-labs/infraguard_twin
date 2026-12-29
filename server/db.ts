@@ -40,6 +40,39 @@ if (!fs.existsSync(DATA_DIR)) {
 }
 
 export const DB_PATH = path.join(DATA_DIR, 'infraguard.db');
+
+// A committed/runtime SQLite file can be malformed (corrupt main file, stale WAL,
+// or a partial upload). Never let that crash the service at startup: move the
+// bad file aside and let SQLite create a fresh database, which the app seeds.
+function recoverCorruptDatabase(): void {
+  if (!fs.existsSync(DB_PATH)) return;
+
+  let healthy = false;
+  try {
+    const probe = new Database(DB_PATH, { readonly: true });
+    const check = probe.pragma('integrity_check', { simple: true }) as unknown;
+    probe.close();
+    healthy = check === 'ok';
+  } catch {
+    healthy = false;
+  }
+  if (healthy) return;
+
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+  for (const suffix of ['', '-wal', '-shm']) {
+    const p = `${DB_PATH}${suffix}`;
+    if (!fs.existsSync(p)) continue;
+    try {
+      fs.renameSync(p, `${p}.corrupt-${stamp}`);
+    } catch {
+      try { fs.unlinkSync(p); } catch { /* ignore */ }
+    }
+  }
+  console.warn('[db] corrupt SQLite detected; moved aside and starting a fresh database');
+}
+
+recoverCorruptDatabase();
+
 export const db = new Database(DB_PATH);
 
 try {

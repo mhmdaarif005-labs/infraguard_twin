@@ -188,7 +188,7 @@ async function predictWindow(rows: number[][]): Promise<Record<string, unknown> 
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ window: [rows] }),
-      signal: AbortSignal.timeout(4000),
+      signal: AbortSignal.timeout(Number(process.env.TWIN_ML_PREDICT_TIMEOUT || 15000)),
     });
     if (!r.ok) throw new Error(`predict ${r.status}`);
     const data = (await r.json()) as { results?: Record<string, unknown>[] };
@@ -197,6 +197,10 @@ async function predictWindow(rows: number[][]): Promise<Record<string, unknown> 
     const latency = Date.now() - t0;
     mlLatenciesMs.push(latency);
     if (mlLatenciesMs.length > 60) mlLatenciesMs.shift();
+    if (pred) {
+      mlReady = true;
+      mlSource = (process.env.TWIN_ML_URL && await mlHealthy()) ? 'external' : (mlChild ? 'spawned' : mlSource);
+    }
     return {
       prediction: pred.prediction,
       class_id: pred.class_id,

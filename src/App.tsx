@@ -1,42 +1,36 @@
-import type { User } from './lib/gmailAuth';
 import { DEFAULT_GMAIL_RECIPIENT } from './lib/settingsDefaults';
 import {
   Activity,
   AlertTriangle,
   BarChart3,
   Box,
-  Cpu,
+    Brain,
+    Cpu,
   GitBranch,
   Home,
   Layers,
   LayoutDashboard,
   Menu,
   Moon,
+  Network,
   Radio,
   Settings,
-  ShieldCheck,
   Sun,
   Workflow,
   X,
 } from 'lucide-react';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { AlertCenterView } from './components/AlertCenterView';
-import { AdminConsoleView, type AdminAccess } from './components/AdminConsoleView';
 import { DataFlowAndHardwareView } from './components/DataFlowAndHardwareView';
 import { EmergencyBanner } from './components/EmergencyBanner';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { LandingView } from './components/LandingView';
 import { LiveMonitoringAndSensorsView } from './components/LiveMonitoringAndSensorsView';
+import { MlModelsView } from './components/MlModelsView';
+import { MeshNetworkView } from './components/MeshNetworkView';
 import { OverviewAndTwinView } from './components/OverviewAndTwinView';
 import { ScenariosAndComplianceView } from './components/ScenariosAndComplianceView';
-import { SettingsView } from './components/SettingsView';
-import {
-  clearGmailAccessToken,
-  getGmailAccessToken,
-  initGmailAuth,
-  signInWithGmail,
-  signOutGmail,
-} from './lib/gmailAuth';
+import { EmailSessionUser, SettingsView } from './components/SettingsView';
 import { usePreferencesStore } from './store/preferencesStore';
 import { BUILT_IN_TIMED_SCENARIOS, useScenarioStore } from './store/scenarioStore';
 import { useTwinStore } from './store/twinStore';
@@ -46,7 +40,8 @@ import {
   AlertRecord,
   BridgeModel,
   ComplianceReportRecord,
-  GoogleUserRecord,
+  MeshFaultCause,
+  MeshSnapshot,
   NavView,
   NotificationLogRecord,
   ReportFormat,
@@ -70,11 +65,12 @@ const NAV_ITEMS: Array<{ id: NavView; label: string; icon: React.ComponentType<{
   { id: 'analytics', label: 'Analytics', icon: BarChart3 },
   { id: 'scenarios', label: 'Scenarios', icon: Workflow },
   { id: 'bridge-models', label: 'Bridge Models', icon: Layers },
+  { id: 'ml-models', label: 'ML Models', icon: Brain },
   { id: 'alerts', label: 'Alerts', icon: AlertTriangle },
+  { id: 'mesh-network', label: 'Mesh Network', icon: Network },
   { id: 'data-flow', label: 'Data Flow', icon: GitBranch },
   { id: 'hardware', label: 'Hardware', icon: Cpu },
   { id: 'settings', label: 'Settings', icon: Settings },
-  { id: 'admin', label: 'Admin', icon: ShieldCheck },
 ];
 
 const MOBILE_BAR_ITEMS: Array<{ id: NavView; label: string; icon: React.ComponentType<{ className?: string }> }> = [
@@ -173,12 +169,14 @@ export default function App() {
   const [isTriggering, setIsTriggering] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
-  const [gmailUser, setGmailUser] = useState<User | null>(null);
-  const [gmailTokenActive, setGmailTokenActive] = useState(false);
-  const [gmailAuthError, setGmailAuthError] = useState<string | null>(null);
-  const [gmailDbUser, setGmailDbUser] = useState<GoogleUserRecord | null>(null);
-  const [gmailDbError, setGmailDbError] = useState<string | null>(null);
-  const [gmailDbSaving, setGmailDbSaving] = useState(false);
+  const [emailSessionUser, setEmailSessionUser] = useState<EmailSessionUser | null>(null);
+  const [sharedSmtpReady, setSharedSmtpReady] = useState(false);
+  const [sharedDemoSendEnabled, setSharedDemoSendEnabled] = useState(false);
+  const [emailNotice, setEmailNotice] = useState<string | null>(null);
+  const [settingsSubTab, setSettingsSubTab] = useState<'connections' | undefined>(undefined);
+  const [settingsSubTabKey, setSettingsSubTabKey] = useState(0);
+  const [meshSnapshot, setMeshSnapshot] = useState<MeshSnapshot | null>(null);
+  const [meshBusy, setMeshBusy] = useState(false);
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', darkMode);
@@ -203,23 +201,32 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    const unsub = initGmailAuth(
-      (user, token) => {
-        setGmailUser(user);
-        setGmailTokenActive(Boolean(token));
-      },
-      () => {
-        setGmailUser(null);
-        setGmailTokenActive(false);
-      }
-    );
-    return () => unsub();
+    let cancelled = false;
+    fetch('/api/auth/me', { credentials: 'include' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!cancelled) setEmailSessionUser(data?.user ?? null);
+      })
+      .catch(() => {});
+    fetch('/api/notifications/mailer-status')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!cancelled && data) {
+          setSharedSmtpReady(data.transport === 'smtp');
+          setSharedDemoSendEnabled(Boolean(data.demoSendEnabled));
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   const toastTimerRef = useRef<number | null>(null);
   const registriesKeyRef = useRef({ bridges: '', sensors: '', scenarios: '' });
   const bootstrapInFlightRef = useRef<Promise<void> | null>(null);
   const bootstrapQueuedRef = useRef<boolean>(false);
+  const fetchBootstrapRef = useRef<((opts?: { preserveStreamHistory?: boolean }) => Promise<void>) | null>(null);
   const selectedBridgeIdRef = useRef(selectedBridgeId);
   const sourceModeRef = useRef(sourceMode);
   const [pageHidden, setPageHidden] = useState<boolean>(
@@ -261,28 +268,6 @@ export default function App() {
     };
   }, []);
 
-  // Administrator access is server-authoritative: probe /api/admin/status and never
-  // trust a client-supplied role flag. Non-admins get no nav entry and no admin data.
-  const [adminState, setAdminState] = useState<AdminAccess>('checking');
-
-  const checkAdminAccess = useCallback(async () => {
-    try {
-      const response = await fetch('/api/admin/status', {
-        cache: 'no-store',
-        credentials: 'same-origin',
-      });
-      if (response.ok) setAdminState('admin');
-      else if (response.status === 401 || response.status === 403) setAdminState('denied');
-      else setAdminState('error');
-    } catch {
-      setAdminState('error');
-    }
-  }, []);
-
-  useEffect(() => {
-    void checkAdminAccess();
-  }, [checkAdminAccess]);
-
   const fetchBootstrap = useCallback(
     async (opts?: { preserveStreamHistory?: boolean }) => {
       if (bootstrapInFlightRef.current) {
@@ -290,12 +275,32 @@ export default function App() {
         return bootstrapInFlightRef.current;
       }
 
+      const reqBridge = selectedBridgeId;
+      const reqSource = sourceMode;
       const run = (async () => {
         try {
-          const qs = new URLSearchParams({ source_mode: sourceMode, bridge_id: selectedBridgeId });
-          const res = await fetchWithTimeout(`/api/bootstrap?${qs.toString()}`, { timeoutMs: 12000 });
-          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          let res: Response | null = null;
+          let lastErr: unknown = null;
+          for (let attempt = 0; attempt < 2; attempt++) {
+            try {
+              const qs = new URLSearchParams({ source_mode: reqSource, bridge_id: reqBridge });
+              const candidate = await fetchWithTimeout(`/api/bootstrap?${qs.toString()}`, { timeoutMs: 25000 });
+              if (!candidate.ok) throw new Error(`HTTP ${candidate.status}`);
+              res = candidate;
+              break;
+            } catch (err: any) {
+              lastErr = err;
+              if (err?.name === 'AbortError' || attempt === 1) break;
+              await new Promise((r) => window.setTimeout(r, 1500));
+            }
+          }
+          if (!res) throw lastErr || new Error('Failed to connect to InfraGuard backend');
           const data = await res.json();
+
+          // Ignore stale responses if the operator switched bridge or source mid-flight
+          if (reqBridge !== selectedBridgeIdRef.current || reqSource !== sourceModeRef.current) {
+            return;
+          }
 
           const bridgesJson = JSON.stringify(data.bridges);
           if (bridgesJson !== registriesKeyRef.current.bridges) {
@@ -321,8 +326,8 @@ export default function App() {
             setHistory((prev) => {
               const newerLocal = prev.filter(
                 (r) =>
-                  r.bridge_id === selectedBridgeId &&
-                  (sourceMode === 'ALL' || r.source_mode === sourceMode) &&
+                  r.bridge_id === reqBridge &&
+                  (reqSource === 'ALL' || r.source_mode === reqSource) &&
                   (Date.parse(r.timestamp) || 0) > serverLatestMs
               );
               if (newerLocal.length === 0) return serverHistory;
@@ -332,7 +337,7 @@ export default function App() {
               const prevLatestMs = prev.length > 0 ? Date.parse(prev[0].timestamp) || 0 : 0;
               const serverReads: TelemetryReading[] = data.readings || [];
               const serverReadMs = serverReads.length > 0 ? Date.parse(serverReads[0].timestamp) || 0 : 0;
-              const sameBridge = prev.length > 0 && prev[0].bridge_id === selectedBridgeId;
+              const sameBridge = prev.length > 0 && prev[0].bridge_id === reqBridge;
               if (sameBridge && prevLatestMs > serverReadMs) return prev;
               return serverReads;
             });
@@ -350,6 +355,7 @@ export default function App() {
           setVehicleRouting(data.vehicle_routing || null);
           setSyncManifest(data.sync_manifest || null);
           setMqttStatus(data.mqtt_status);
+          if (data.mesh) setMeshSnapshot(data.mesh);
           setLoadError(null);
 
           if (useScenarioStore.getState().status !== 'running') {
@@ -364,6 +370,9 @@ export default function App() {
           bootstrapInFlightRef.current = null;
           if (bootstrapQueuedRef.current) {
             bootstrapQueuedRef.current = false;
+            window.setTimeout(() => {
+              void fetchBootstrapRef.current?.();
+            }, 0);
           }
         }
       })();
@@ -375,6 +384,7 @@ export default function App() {
   );
 
   useEffect(() => {
+    fetchBootstrapRef.current = fetchBootstrap;
     fetchBootstrap();
   }, [fetchBootstrap]);
 
@@ -382,6 +392,7 @@ export default function App() {
   useEffect(() => {
     const es = new EventSource('/api/stream');
     let resetDebounceTimer: number | null = null;
+    let kpiRefreshTimer: number | null = null;
 
     const parseJson = (ev: Event) => {
       try {
@@ -389,6 +400,36 @@ export default function App() {
       } catch {
         return null;
       }
+    };
+
+    const alertMatchesActiveScope = (alert: AlertRecord | undefined | null) => {
+      if (!alert) return false;
+      const curBridge = selectedBridgeIdRef.current;
+      const curSource = sourceModeRef.current;
+      return (
+        alert.bridge_id === curBridge &&
+        (curSource === 'ALL' || alert.source_mode === curSource)
+      );
+    };
+
+    const scheduleScopedKpisRefresh = () => {
+      if (kpiRefreshTimer !== null) window.clearTimeout(kpiRefreshTimer);
+      kpiRefreshTimer = window.setTimeout(async () => {
+        kpiRefreshTimer = null;
+        const reqBridge = selectedBridgeIdRef.current;
+        const reqSource = sourceModeRef.current;
+        try {
+          const qs = new URLSearchParams({ bridge_id: reqBridge, source_mode: reqSource });
+          const res = await fetch(`/api/alerts?${qs.toString()}`);
+          if (!res.ok) return;
+          const data = await res.json();
+          if (reqBridge === selectedBridgeIdRef.current && reqSource === sourceModeRef.current && data?.kpis) {
+            setKpis(data.kpis);
+          }
+        } catch {
+          // ignore transient KPI refresh failure
+        }
+      }, 250);
     };
 
     const onTelemetryUpdate = (ev: Event) => {
@@ -409,9 +450,12 @@ export default function App() {
         }
       }
       if (Array.isArray(payload.alerts) && payload.alerts.length > 0) {
-        setAlerts((prev) => mergeAlertsById(prev, payload.alerts));
+        const scopedAlerts = payload.alerts.filter((a: AlertRecord) => alertMatchesActiveScope(a));
+        if (scopedAlerts.length > 0) {
+          setAlerts((prev) => mergeAlertsById(prev, scopedAlerts));
+          scheduleScopedKpisRefresh();
+        }
       }
-      if (payload.kpis) setKpis(payload.kpis);
       if (payload.vehicle_routing && (!payload.bridge_id || payload.bridge_id === curBridge)) {
         setVehicleRouting(payload.vehicle_routing);
       }
@@ -421,31 +465,32 @@ export default function App() {
     const onAlertAcknowledged = (ev: Event) => {
       const payload = parseJson(ev);
       if (!payload) return;
-      if (payload.alert) {
+      if (payload.alert && alertMatchesActiveScope(payload.alert)) {
         setAlerts((prev) => mergeAlertsById(prev, [payload.alert]));
+        if (payload.ack) {
+          setAcknowledgments((prev) => [
+            {
+              ...payload.ack,
+              cause: payload.alert.cause,
+              severity: payload.alert.severity,
+              zone_id: payload.alert.zone_id,
+              sensor_id: payload.alert.sensor_id,
+              source_mode: payload.alert.source_mode,
+            },
+            ...prev.filter((a) => a.ack_id !== payload.ack.ack_id),
+          ].slice(0, 120));
+        }
+        scheduleScopedKpisRefresh();
       }
-      if (payload.ack && payload.alert) {
-        setAcknowledgments((prev) => [
-          {
-            ...payload.ack,
-            cause: payload.alert.cause,
-            severity: payload.alert.severity,
-            zone_id: payload.alert.zone_id,
-            sensor_id: payload.alert.sensor_id,
-            source_mode: payload.alert.source_mode,
-          },
-          ...prev.filter((a) => a.ack_id !== payload.ack.ack_id),
-        ].slice(0, 120));
-      }
-      if (payload.kpis) setKpis(payload.kpis);
       if (payload.sync_manifest) setSyncManifest(payload.sync_manifest);
     };
 
     const onAlertEscalated = (ev: Event) => {
       const payload = parseJson(ev);
       if (!payload) return;
-      if (payload.alert) {
+      if (payload.alert && alertMatchesActiveScope(payload.alert)) {
         setAlerts((prev) => mergeAlertsById(prev, [payload.alert]));
+        scheduleScopedKpisRefresh();
       }
       if (Array.isArray(payload.logs) && payload.logs.length > 0) {
         setNotificationLogs((prev) => {
@@ -453,7 +498,6 @@ export default function App() {
           return [...payload.logs, ...prev.filter((l) => !seen.has(l.delivery_id))].slice(0, 120);
         });
       }
-      if (payload.kpis) setKpis(payload.kpis);
       if (payload.vehicle_routing && (!payload.alert?.bridge_id || payload.alert.bridge_id === selectedBridgeIdRef.current)) {
         setVehicleRouting(payload.vehicle_routing);
       }
@@ -464,7 +508,7 @@ export default function App() {
       const payload = parseJson(ev);
       if (!payload) return;
       setAlerts((prev) => prev.filter((a) => a.status !== 'ACKNOWLEDGED'));
-      if (payload.kpis) setKpis(payload.kpis);
+      scheduleScopedKpisRefresh();
       if (payload.sync_manifest) setSyncManifest(payload.sync_manifest);
     };
 
@@ -491,6 +535,15 @@ export default function App() {
       if (payload?.manifest) setSyncManifest(payload.manifest);
     };
 
+    const onMeshUpdate = (ev: Event) => {
+      const payload = parseJson(ev);
+      if (!payload) return;
+      const snap = (payload.snapshot ?? payload) as MeshSnapshot;
+      if (snap?.state && (!snap.bridge_id || snap.bridge_id === selectedBridgeIdRef.current)) {
+        setMeshSnapshot(snap);
+      }
+    };
+
     const onDemoReset = () => {
       if (resetDebounceTimer !== null) window.clearTimeout(resetDebounceTimer);
       resetDebounceTimer = window.setTimeout(() => {
@@ -505,10 +558,12 @@ export default function App() {
     es.addEventListener('notification_dispatched', onNotificationDispatched);
     es.addEventListener('vehicle_routing_updated', onVehicleRoutingUpdated);
     es.addEventListener('sync_root_updated', onSyncRootUpdated);
+    es.addEventListener('mesh_update', onMeshUpdate);
     es.addEventListener('demo_reset', onDemoReset);
 
     return () => {
       if (resetDebounceTimer !== null) window.clearTimeout(resetDebounceTimer);
+      if (kpiRefreshTimer !== null) window.clearTimeout(kpiRefreshTimer);
       es.close();
     };
   }, [fetchBootstrap]);
@@ -596,7 +651,6 @@ export default function App() {
       !autoStreamWhenIdle ||
       scenarioStatus === 'running' ||
       sourceMode === 'HARDWARE_MQTT' ||
-      sourceMode === 'CALIBRATED_SYNTH' ||
       mqttStatus.connected ||
       sensors.length === 0
     ) {
@@ -697,101 +751,146 @@ export default function App() {
     return () => window.clearInterval(timer);
   }, [loading, pageHidden, playbackPaused, autoStreamWhenIdle, scenarioStatus, sourceMode, mqttStatus.connected, playbackSpeed, sensors, selectedBridgeId]);
 
-  const getAuthHeaders = (): Record<string, string> => {
-    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-    const token = getGmailAccessToken();
-    if (token) headers.Authorization = `Bearer ${token}`;
-    return headers;
-  };
+  const getAuthHeaders = (): Record<string, string> => ({ 'Content-Type': 'application/json' });
 
   const configuredRecipient =
       settings?.gmail_recipients.find((r) => r.trim().length > 0 && !r.includes('@infraguard.local'))?.trim() ||
       DEFAULT_GMAIL_RECIPIENT;
 
-  const persistGmailUser = async (
-    accessToken: string
-  ): Promise<{ user: GoogleUserRecord | null; error: string | null }> => {
-    setGmailDbSaving(true);
-    setGmailDbError(null);
+  const openEmailSignIn = useCallback(async (notice?: string) => {
+    if (notice) setEmailNotice(notice);
+    setSettingsSubTab('connections');
+    setSettingsSubTabKey((k) => k + 1);
+    setActiveView('settings');
+  }, []);
+
+  const handleRefreshMesh = useCallback(async () => {
     try {
-      const res = await fetch('/api/auth/session', {
+      const qs = new URLSearchParams({ bridge_id: selectedBridgeId });
+      const res = await fetch(`/api/mesh/state?${qs.toString()}`);
+      if (!res.ok) return;
+      const data = await res.json();
+      const snap = data?.snapshot ?? data;
+      if (snap?.state) setMeshSnapshot(snap);
+    } catch {
+      // ignore transient mesh refresh error
+    }
+  }, [selectedBridgeId]);
+
+  const handleMeshSetBaseStation = async (online: boolean, cause: MeshFaultCause = 'BASE_POWER_LOSS') => {
+    setMeshBusy(true);
+    try {
+      const res = await fetch('/api/mesh/base-station', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${accessToken}`,
-        },
-        body: JSON.stringify({}),
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({
+          bridge_id: selectedBridgeId,
+          online,
+          cause: online ? undefined : cause,
+          emit_probe: !online,
+        }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        throw new Error(data?.error || 'Could not save the account to the database.');
+        showToast(data?.error || 'Failed to update land base station state.');
+        return;
       }
-      const user = data?.user as GoogleUserRecord | undefined;
-      if (!user?.email) {
-        throw new Error('The database did not return the signed-in account.');
-      }
-      setGmailDbUser(user);
-      setGmailDbError(null);
-      return { user, error: null };
+      const snap = data?.snapshot ?? data;
+      if (snap?.state) setMeshSnapshot(snap);
+      if (data?.sync_manifest) setSyncManifest(data.sync_manifest);
+      showToast(
+        online
+          ? 'Land base station reconnected — flushing buffered packets to GW-BASE-01.'
+          : `Base station offline — ${snap?.state?.active_master_id || 'substitute master'} assumed mesh leadership.`
+      );
     } catch (err: any) {
-      setGmailDbUser(null);
-      setGmailDbError(err?.message || 'Could not save the account to the database.');
-      return { user: null, error: err?.message || 'Could not save the account to the database.' };
+      showToast(err?.message || 'Unable to update base station state.');
     } finally {
-      setGmailDbSaving(false);
+      setMeshBusy(false);
     }
   };
 
-  const handleSignInGmail = async (fullAccess = false): Promise<{ token: string | null; error?: string }> => {
-      setGmailAuthError(null);
-      const hint = gmailUser?.email || undefined;
-      try {
-        const res = await signInWithGmail(hint, { fullAccess });
-        if (res.user) setGmailUser(res.user);
-        setGmailTokenActive(true);
-        const emailAddr = res.email || res.user?.email;
-        if (
-          settings &&
-          (!settings.gmail_recipients[0] || settings.gmail_recipients[0].includes('@infraguard.local'))
-        ) {
-          await handleSaveSettings({
-            gmail_recipients: [
-              DEFAULT_GMAIL_RECIPIENT,
-              settings.gmail_recipients[1] || '',
-              settings.gmail_recipients[2] || '',
-            ],
-          });
-        }
-        const dbResult = await persistGmailUser(res.accessToken);
-        if (dbResult.user) {
-          showToast(`Gmail connected for ${emailAddr || dbResult.user.email}. Account saved to database.`);
-        } else {
-          showToast(
-            `Gmail connected for ${emailAddr || 'your account'}, but it was not saved to the database: ${dbResult.error || 'unknown error'}`
-          );
-        }
-        return { token: res.accessToken };
-      } catch (err: any) {
-        const msg = err?.message || 'Google sign-in cancelled or failed.';
-        setGmailAuthError(msg);
-        fetch('/api/notifications/client-error', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ recipient: configuredRecipient, error_message: msg }),
-        })
-          .then(() => fetchBootstrap())
-          .catch(() => {});
-        return { token: null, error: msg };
+  const handleMeshSetSubMaster = async (nodeId: string | null) => {
+    setMeshBusy(true);
+    try {
+      const res = await fetch('/api/mesh/sub-master', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ bridge_id: selectedBridgeId, node_id: nodeId }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showToast(data?.error || 'Failed to update substitute master selection.');
+        return;
       }
-    };
+      const snap = data?.snapshot ?? data;
+      if (snap?.state) setMeshSnapshot(snap);
+      if (data?.sync_manifest) setSyncManifest(data.sync_manifest);
+      showToast(
+        nodeId
+          ? `Manual substitute master locked to ${nodeId}.`
+          : 'Restored automatic signal/battery substitute master election.'
+      );
+    } catch (err: any) {
+      showToast(err?.message || 'Unable to update substitute master.');
+    } finally {
+      setMeshBusy(false);
+    }
+  };
 
-  const handleSignOutGmail = async () => {
-    await signOutGmail();
-    setGmailUser(null);
-    setGmailTokenActive(false);
-    setGmailDbUser(null);
-    setGmailDbError(null);
-    showToast('Signed out of Gmail dispatch session.');
+  const handleMeshSetWeatherAuto = async (enabled: boolean) => {
+    setMeshBusy(true);
+    try {
+      const res = await fetch('/api/mesh/weather-auto', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ bridge_id: selectedBridgeId, enabled }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showToast(data?.error || 'Failed to update weather auto-failover setting.');
+        return;
+      }
+      const snap = data?.snapshot ?? data;
+      if (snap?.state) setMeshSnapshot(snap);
+      showToast(enabled ? 'Weather auto-failover enabled.' : 'Weather auto-failover disabled.');
+    } catch (err: any) {
+      showToast(err?.message || 'Unable to update weather auto-failover.');
+    } finally {
+      setMeshBusy(false);
+    }
+  };
+
+  const handleMeshSendTestPacket = async (nodeId?: string) => {
+    setMeshBusy(true);
+    try {
+      const res = await fetch('/api/mesh/packet/test', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ bridge_id: selectedBridgeId, node_id: nodeId }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showToast(data?.error || 'Failed to transmit LoRaWAN test packet.');
+        return;
+      }
+      const snap = data?.snapshot ?? data;
+      if (snap?.state) setMeshSnapshot(snap);
+      const pkt = data?.packet;
+      showToast(
+        pkt
+          ? `LoRaWAN packet ${pkt.packet_id} from ${pkt.origin_node_id} (${pkt.delivery_status}).`
+          : 'LoRaWAN test packet transmitted.'
+      );
+    } catch (err: any) {
+      showToast(err?.message || 'Unable to send LoRaWAN test packet.');
+    } finally {
+      setMeshBusy(false);
+    }
   };
 
   const handleTriggerScenario = async (scenarioId: string, overrideSource?: SourceMode) => {
@@ -873,6 +972,7 @@ export default function App() {
 
   const handleExportCompliance = async (params: {
     source_mode: SourceMode | 'ALL';
+    bridge_id?: string | 'ALL';
     zone_filter: string;
     format: ReportFormat;
     period_hours: number;
@@ -880,7 +980,10 @@ export default function App() {
     const res = await fetch('/api/compliance/export', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(params),
+      body: JSON.stringify({
+        ...params,
+        bridge_id: params.bridge_id ?? selectedBridgeId,
+      }),
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
@@ -907,22 +1010,11 @@ export default function App() {
   };
 
   const handleDispatchAlert = async (alertId: string, recipientOverride?: string) => {
-    setGmailAuthError(null);
-    let token = getGmailAccessToken();
-    if (!token && !settings?.dry_run) {
-      const authRes = await handleSignInGmail();
-      token = authRes.token;
-      if (!token) {
-        showToast(authRes.error || 'Google Sign-In required to send live Gmail alerts.');
-        return;
-      }
-    }
-    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-    if (token) headers.Authorization = `Bearer ${token}`;
-
+    setEmailNotice(null);
     const res = await fetch('/api/notifications/send-alert', {
       method: 'POST',
-      headers,
+      headers: getAuthHeaders(),
+      credentials: 'include',
       body: JSON.stringify({
         alert_id: alertId,
         profile_mode: 'LIVE',
@@ -931,6 +1023,12 @@ export default function App() {
       }),
     });
     const data = await res.json().catch(() => ({}));
+    if (res.status === 401 || data?.needs_email_auth) {
+      const msg = data?.error || 'Sign in with your email address in Settings → Connections to send live emails.';
+      showToast(msg);
+      await openEmailSignIn(msg);
+      return;
+    }
     if (!res.ok) {
       showToast(data?.error || 'Notification dispatch failed.');
       return;
@@ -939,40 +1037,24 @@ export default function App() {
     const sentLogs = (data.logs || []).filter((l: NotificationLogRecord) => l.status === 'SENT');
     const failedLogs = (data.logs || []).filter((l: NotificationLogRecord) => l.status === 'FAILED');
     if (sentLogs.length > 0) {
-      setGmailAuthError(null);
-      showToast(`Real-time alert ${alertId} sent via Gmail to ${sentLogs.map((l: NotificationLogRecord) => l.recipient).join(', ')}`);
+      setEmailNotice(null);
+      showToast(`Real-time alert ${alertId} sent via SMTP to ${sentLogs.map((l: NotificationLogRecord) => l.recipient).join(', ')}`);
     } else if (failedLogs.length > 0) {
-      const errMsg = failedLogs[0].error_message || 'Gmail API rejected delivery.';
-      if (/Gmail API (401|403)/.test(errMsg)) {
-        clearGmailAccessToken();
-        setGmailTokenActive(false);
-      }
-      setGmailAuthError(errMsg);
-      showToast(`Gmail dispatch failed: ${errMsg}`);
+      const errMsg = failedLogs[0].error_message || 'Email delivery failed.';
+      setEmailNotice(errMsg);
+      showToast(`Email dispatch failed: ${errMsg}`);
     } else {
       showToast(`Dispatched ${data.logs?.length || 0} notification records for ${alertId}`);
     }
   };
 
   const handleSendRealtimeEmail = async (alertId?: string, recipientOverride?: string) => {
-    setGmailAuthError(null);
-    let token = getGmailAccessToken();
-    if (!token) {
-      const authRes = await handleSignInGmail();
-      token = authRes.token;
-      if (!token) {
-        showToast(authRes.error || 'Sign in with Google Gmail to dispatch the live email alert.');
-        return;
-      }
-    }
-
+    setEmailNotice(null);
     try {
       const res = await fetch('/api/notifications/send-realtime-test', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
+        headers: getAuthHeaders(),
+        credentials: 'include',
         body: JSON.stringify({
           alert_id: alertId,
           bridge_id: selectedBridgeId,
@@ -980,22 +1062,24 @@ export default function App() {
         }),
       });
       const data = await res.json().catch(() => ({}));
+      if (res.status === 401 || data?.needs_email_auth) {
+        const msg = data?.error || 'Sign in with your email address in Settings → Connections to send live emails.';
+        showToast(msg);
+        await openEmailSignIn(msg);
+        return;
+      }
       await fetchBootstrap({ preserveStreamHistory: true });
       if (data.ok) {
-        setGmailAuthError(null);
+        setEmailNotice(null);
         showToast(`Real-time CRITICAL alert sent to ${data.recipient}!`);
       } else {
-        if (data.auth_error || res.status === 401) {
-          clearGmailAccessToken();
-          setGmailTokenActive(false);
-        }
-        const errMsg = data.error || 'Real-time Gmail alert failed.';
-        setGmailAuthError(errMsg);
+        const errMsg = data.error || 'Real-time alert email failed.';
+        setEmailNotice(errMsg);
         showToast(errMsg);
       }
     } catch (err: any) {
-      const errMsg = err?.message || 'Network failure calling Gmail dispatch endpoint.';
-      setGmailAuthError(errMsg);
+      const errMsg = err?.message || 'Network failure calling email dispatch endpoint.';
+      setEmailNotice(errMsg);
       showToast(errMsg);
     }
   };
@@ -1004,7 +1088,7 @@ export default function App() {
     const res = await fetch('/api/notifications/digest', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ source_mode: src, dispatch: false }),
+      body: JSON.stringify({ source_mode: src, bridge_id: selectedBridgeId, dispatch: false }),
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
@@ -1018,20 +1102,23 @@ export default function App() {
     const res = await fetch('/api/notifications/digest', {
       method: 'POST',
       headers: getAuthHeaders(),
-      body: JSON.stringify({ source_mode: src, dispatch: true, send_live: sendLive }),
+      credentials: 'include',
+      body: JSON.stringify({ source_mode: src, bridge_id: selectedBridgeId, dispatch: true, send_live: sendLive }),
     });
     const data = await res.json().catch(() => ({}));
+    if (res.status === 401 || data?.needs_email_auth) {
+      const msg = data?.error || 'Sign in with your email address in Settings → Connections to send live emails.';
+      showToast(msg);
+      await openEmailSignIn(msg);
+      return;
+    }
     if (!res.ok) {
       showToast(data?.error || 'Digest dispatch failed.');
       return;
     }
     await fetchBootstrap({ preserveStreamHistory: true });
-    if (data.auth_error) {
-      clearGmailAccessToken();
-      setGmailTokenActive(false);
-      setGmailAuthError(data.error || 'Gmail session expired.');
-    }
     if (data.ok === false && data.error) {
+      setEmailNotice(data.error);
       showToast(`Digest ${data.digestId} failed: ${data.error}`);
     } else {
       showToast(`Digest ${data.digestId} processed (${data.logs?.length || 0} deliveries).`);
@@ -1042,6 +1129,7 @@ export default function App() {
     const res = await fetch('/api/ingest/esp32', {
       method: 'POST',
       headers: getAuthHeaders(),
+      credentials: 'include',
       body: JSON.stringify({ raw_line: rawLine, source_mode: 'HARDWARE_MQTT', bridge_id: selectedBridgeId }),
     });
     const data = await res.json().catch(() => ({}));
@@ -1122,14 +1210,11 @@ export default function App() {
   };
 
   const handleEscalateNow = async (alertId: string, recipientOverride?: string) => {
-    setGmailAuthError(null);
-    const token = getGmailAccessToken();
-    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-    if (token) headers.Authorization = `Bearer ${token}`;
-
+    setEmailNotice(null);
     const res = await fetch('/api/alerts/escalate-now', {
       method: 'POST',
-      headers,
+      headers: getAuthHeaders(),
+      credentials: 'include',
       body: JSON.stringify({
         alert_id: alertId,
         escalated_by: 'Chief Structural Engineer',
@@ -1137,6 +1222,12 @@ export default function App() {
       }),
     });
     const data = await res.json().catch(() => ({}));
+    if (res.status === 401 || data?.needs_email_auth) {
+      const msg = data?.error || 'Sign in with your email address in Settings → Connections to send live emails.';
+      showToast(msg);
+      await openEmailSignIn(msg);
+      return;
+    }
     if (!res.ok) {
       showToast(data?.error || 'Escalation failed.');
       return;
@@ -1200,8 +1291,10 @@ export default function App() {
     );
   }
 
-  const activeNavItem = NAV_ITEMS.find((n) => n.id === activeView) || NAV_ITEMS[NAV_ITEMS.length - 1];
+  const activeNavItem = NAV_ITEMS.find((n) => n.id === activeView)!;
   const openCriticalAlerts = alerts.filter((a) => a.severity === 'CRITICAL' && a.status !== 'ACKNOWLEDGED');
+  const emailDispatchReady =
+    sharedSmtpReady && (Boolean(emailSessionUser?.email_verified) || sharedDemoSendEnabled);
 
   return (
     <div className="min-h-screen flex bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
@@ -1237,7 +1330,7 @@ export default function App() {
           </div>
 
           <nav className="p-3 space-y-1">
-            {NAV_ITEMS.filter((item) => item.id !== 'admin' || adminState === 'admin').map((item) => {
+            {NAV_ITEMS.map((item) => {
               const Icon = item.icon;
               const isActive = activeView === item.id;
               return (
@@ -1267,6 +1360,19 @@ export default function App() {
                       {kpis.unacknowledged_count}
                     </span>
                   )}
+                  {item.id === 'mesh-network' &&
+                    meshSnapshot &&
+                    (meshSnapshot.state.buffered_count > 0 || meshSnapshot.state.mode === 'FAILOVER') && (
+                      <span
+                        className={`font-mono text-[11px] font-semibold tabular-nums ${
+                          isActive ? 'text-white' : 'text-amber-600 dark:text-amber-400'
+                        }`}
+                      >
+                        {meshSnapshot.state.buffered_count > 0
+                          ? `BUF ${meshSnapshot.state.buffered_count}`
+                          : 'FAIL'}
+                      </span>
+                    )}
                 </button>
               );
             })}
@@ -1376,6 +1482,11 @@ export default function App() {
               isTriggering={isTriggering}
               darkMode={darkMode}
               mqttConnected={mqttStatus.connected}
+              meshSnapshot={meshSnapshot}
+              onMeshSetBaseStation={handleMeshSetBaseStation}
+              onMeshSetSubMaster={handleMeshSetSubMaster}
+              onMeshSendTestPacket={handleMeshSendTestPacket}
+              onOpenMeshTab={() => setActiveView('mesh-network')}
             />
           )}
 
@@ -1404,6 +1515,8 @@ export default function App() {
             />
           )}
 
+          {activeView === 'ml-models' && <MlModelsView />}
+
           {activeView === 'scenarios' && (
             <ScenariosAndComplianceView
               scenarios={scenarios}
@@ -1414,7 +1527,7 @@ export default function App() {
               onDispatchDigest={handleDispatchDigest}
               onExportCompliance={handleExportCompliance}
               isTriggering={isTriggering}
-              gmailConnected={gmailTokenActive}
+              gmailConnected={emailDispatchReady}
             />
           )}
 
@@ -1429,6 +1542,7 @@ export default function App() {
               onExportAlerts={(fmt) =>
                 handleExportCompliance({
                   source_mode: sourceMode,
+                  bridge_id: selectedBridgeId,
                   zone_filter: 'ALL',
                   format: fmt,
                   period_hours: 24,
@@ -1438,13 +1552,22 @@ export default function App() {
               onDispatchAlert={handleDispatchAlert}
               onEscalateNow={handleEscalateNow}
               onSendRealtimeEmail={handleSendRealtimeEmail}
-                            onSignInGmail={() => handleSignInGmail(false).then(() => undefined)}
-                                          primaryRecipient={configuredRecipient}
-              gmailConnected={gmailTokenActive}
-              gmailAuthError={gmailAuthError}
-              onClearMailError={() => setGmailAuthError(null)}
+              onSignInGmail={() => openEmailSignIn()}
+              primaryRecipient={configuredRecipient}
+              gmailConnected={emailDispatchReady}
+              emailDispatchReady={emailDispatchReady}
+              gmailAuthError={emailNotice}
+              onClearMailError={() => setEmailNotice(null)}
             />
           )}
+
+          {activeView === 'mesh-network' && (
+                      <MeshNetworkView
+                meshSnapshot={meshSnapshot}
+                onMeshSetBaseStation={handleMeshSetBaseStation}
+                busy={meshBusy}
+              />
+                    )}
 
           {(activeView === 'data-flow' || activeView === 'hardware') && (
             <DataFlowAndHardwareView
@@ -1453,6 +1576,7 @@ export default function App() {
               settings={settings}
               mqttStatus={mqttStatus}
               syncManifest={syncManifest}
+              emailDispatchReady={emailDispatchReady}
               onOrganizeAndSync={handleOrganizeAndSync}
               onIngestRawLine={handleIngestRawLine}
               onConnectMqtt={handleConnectMqtt}
@@ -1466,23 +1590,16 @@ export default function App() {
               settings={settings}
               onSaveSettings={handleSaveSettings}
               onResetDemo={handleResetDemo}
-              gmailUser={gmailUser}
-              gmailTokenActive={gmailTokenActive}
-              gmailDbUser={gmailDbUser}
-              gmailDbError={gmailDbError}
-              gmailDbSaving={gmailDbSaving}
-              onSignInGmail={(fullAccess) => handleSignInGmail(Boolean(fullAccess))}
-              onSignOutGmail={handleSignOutGmail}
               onSendRealtimeEmail={handleSendRealtimeEmail}
-              gmailAuthError={gmailAuthError}
-              onNotify={showToast}
-            />
-          )}
-
-          {activeView === 'admin' && (
-            <AdminConsoleView
-              adminState={adminState}
-              onRetryAdminCheck={checkAdminAccess}
+              emailNotice={emailNotice}
+              emailDispatchReady={emailDispatchReady}
+              initialSubTab={settingsSubTab}
+              initialSubTabKey={settingsSubTabKey}
+              onEmailSessionChange={setEmailSessionUser}
+              onMailerStatusChange={(smtpReady, demoSend) => {
+                setSharedSmtpReady(smtpReady);
+                if (typeof demoSend === 'boolean') setSharedDemoSendEnabled(demoSend);
+              }}
               onNotify={showToast}
             />
           )}
