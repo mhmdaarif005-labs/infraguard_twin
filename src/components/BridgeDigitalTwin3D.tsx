@@ -1878,7 +1878,22 @@ export const BridgeDigitalTwin3D: React.FC<BridgeDigitalTwin3DProps> = ({ bridge
                     {meshHudExpanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
                   </button>
                 </div>
-                {meshHudExpanded && <div className="p-3 space-y-2.5">
+                                <div className="flex items-center gap-1.5 px-3 pb-2">
+                                  {onMeshSetBaseStation && <button type="button" disabled={meshActionBusy || meshState.mode === "FLUSHING"} onClick={() => void runMeshAction(() => onMeshSetBaseStation(!meshState.base_station_online, "BASE_POWER_LOSS"))} className={`flex-1 inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold text-white cursor-pointer disabled:opacity-50 whitespace-nowrap ${meshState.base_station_online ? "bg-amber-600 hover:bg-amber-700" : "bg-emerald-600 hover:bg-emerald-700"}`}>
+                                      {meshState.base_station_online ? <>
+                                          <WifiOff className="w-3 h-3" />
+                                          Cut Off Base
+                                        </> : <>
+                                          <RefreshCw className="w-3 h-3" />
+                                          Reconnect
+                                        </>}
+                                  </button>}
+                                  {onOpenMeshTab && <button type="button" onClick={onOpenMeshTab} className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-[11px] font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer whitespace-nowrap">
+                                      Details
+                                      <ExternalLink className="w-3 h-3" />
+                                    </button>}
+                                </div>
+                                {meshHudExpanded && <div className="p-3 space-y-2.5">
                     <div className="grid grid-cols-2 gap-x-2 gap-y-1 font-mono text-[11px]">
                       <span className="text-slate-500 dark:text-slate-400">Active Master</span>
                       <span className="text-right font-semibold text-slate-900 dark:text-slate-100 truncate">
@@ -1895,21 +1910,7 @@ export const BridgeDigitalTwin3D: React.FC<BridgeDigitalTwin3DProps> = ({ bridge
                         {"Fault: "}
                         {MESH_FAULT_LABELS[meshState.fault_cause] || meshState.fault_cause}
                       </div>}
-                    <div className="flex items-center gap-1.5 pt-0.5">
-                      {onMeshSetBaseStation && <button type="button" disabled={meshActionBusy || meshState.mode === "FLUSHING"} onClick={() => void runMeshAction(() => onMeshSetBaseStation(!meshState.base_station_online, "BASE_POWER_LOSS"))} className={`flex-1 inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold text-white cursor-pointer disabled:opacity-50 whitespace-nowrap ${meshState.base_station_online ? "bg-amber-600 hover:bg-amber-700" : "bg-emerald-600 hover:bg-emerald-700"}`}>
-                          {meshState.base_station_online ? <>
-                              <WifiOff className="w-3 h-3" />
-                              Cut Off Base
-                            </> : <>
-                              <RefreshCw className="w-3 h-3" />
-                              Reconnect
-                            </>}
-                        </button>}
-                      {onOpenMeshTab && <button type="button" onClick={onOpenMeshTab} className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-[11px] font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer whitespace-nowrap">
-                          Details
-                          <ExternalLink className="w-3 h-3" />
-                        </button>}
-                    </div>
+
                   </div>}
               </div>}
             {selectedMeshNode && <div className="pointer-events-auto rounded-xl border border-slate-200 dark:border-slate-700 bg-white/95 dark:bg-slate-900/95 p-3 shadow-md text-xs space-y-2.5">

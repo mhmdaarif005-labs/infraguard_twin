@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { MeshNodeRecord, MeshSnapshot, SensorDefinition } from '../types/infraguard';
+import { getOfflineBaseIds, getLiveAnimatedPackets, getPacketPathForDisplay, isBaseIsolated } from '../mesh/liveFlow';
 
 /**
  * Lightweight 3D representation of the LoRaWAN mesh for the digital twin.
@@ -18,7 +19,7 @@ export class MeshNetwork3DController {
     curve: THREE.CatmullRomCurve3;
     phase: number;
   }> = [];
-  private beacons: Array<{ mesh: THREE.Mesh; phase: number }> = [];
+  private beacons: Array<{ mesh: THREE.Mesh; phase: number; offline: boolean }> = [];
 
   update(_delta: number, simTime: number, paused: boolean, reducedMotion: boolean): void {
     if (paused || reducedMotion) return;
@@ -35,11 +36,16 @@ export class MeshNetwork3DController {
       flow.trail.scale.setScalar(0.2);
     }
     for (const beacon of this.beacons) {
-      const pulse = 0.55 + Math.sin(simTime * 2.4 + beacon.phase) * 0.25;
-      const material = beacon.mesh.material as THREE.MeshBasicMaterial;
-      material.opacity = 0.65 + pulse * 0.35;
-      beacon.mesh.scale.setScalar(0.9 + pulse * 0.2);
-    }
+          const material = beacon.mesh.material as THREE.MeshBasicMaterial;
+          if (beacon.offline) {
+            material.opacity = 0.15;
+            beacon.mesh.scale.setScalar(0.8);
+            continue;
+          }
+          const pulse = 0.55 + Math.sin(simTime * 2.4 + beacon.phase) * 0.25;
+          material.opacity = 0.65 + pulse * 0.35;
+          beacon.mesh.scale.setScalar(0.9 + pulse * 0.2);
+        }
   }
 
   getNodeAnchorPosition(nodeId: string, out: THREE.Vector3): boolean {
@@ -68,40 +74,56 @@ export class MeshNetwork3DController {
     this.clear();
   }
 
-  private buildBaseStation(pos: THREE.Vector3, nodeId: string): THREE.Group {
-    const building = new THREE.Group();
-    building.position.copy(pos);
-    building.userData.meshNodeId = nodeId;
+  private buildBaseStation(pos: THREE.Vector3, nodeId: string, offline: boolean): THREE.Group {
+      const building = new THREE.Group();
+      building.position.copy(pos);
+      building.userData.meshNodeId = nodeId;
 
-    const bodyMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.55, metalness: 0.25 });
-    const darkMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.5, metalness: 0.3 });
-    const glassMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8, toneMapped: false });
-    const plinthMat = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.8 });
+      const bodyMat = new THREE.MeshStandardMaterial({
+        color: offline ? 0x334155 : 0x94a3b8,
+        roughness: 0.55,
+        metalness: 0.25,
+      });
+      const darkMat = new THREE.MeshStandardMaterial({
+        color: offline ? 0x1e293b : 0x475569,
+        roughness: 0.5,
+        metalness: 0.3,
+      });
+      const glassMat = new THREE.MeshBasicMaterial({ color: offline ? 0x0f172a : 0x38bdf8, toneMapped: false });
+      const plinthMat = new THREE.MeshStandardMaterial({
+        color: offline ? 0x273449 : 0x64748b,
+        roughness: 0.8,
+      });
 
-    const plinth = new THREE.Mesh(new THREE.BoxGeometry(2.0, 0.22, 2.0), plinthMat);
-    plinth.position.y = 0.11;
-    const body = new THREE.Mesh(new THREE.BoxGeometry(1.3, 1.9, 1.3), bodyMat);
-    body.position.y = 1.17;
-    const roof = new THREE.Mesh(new THREE.BoxGeometry(1.65, 0.16, 1.65), darkMat);
-    roof.position.y = 2.19;
-    const antenna = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.055, 1.5, 6), darkMat);
-    antenna.position.set(0.42, 2.95, 0);
-    const beacon = new THREE.Mesh(
-      new THREE.SphereGeometry(0.1, 10, 8),
-      new THREE.MeshBasicMaterial({ color: 0xf59e0b, transparent: true, opacity: 0.9, toneMapped: false })
-    );
-    beacon.position.set(0.42, 3.78, 0);
+      const plinth = new THREE.Mesh(new THREE.BoxGeometry(2.0, 0.22, 2.0), plinthMat);
+      plinth.position.y = 0.11;
+      const body = new THREE.Mesh(new THREE.BoxGeometry(1.3, 1.9, 1.3), bodyMat);
+      body.position.y = 1.17;
+      const roof = new THREE.Mesh(new THREE.BoxGeometry(1.65, 0.16, 1.65), darkMat);
+      roof.position.y = 2.19;
+      const antenna = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.055, 1.5, 6), darkMat);
+      antenna.position.set(0.42, 2.95, 0);
+      const beacon = new THREE.Mesh(
+        new THREE.SphereGeometry(0.1, 10, 8),
+        new THREE.MeshBasicMaterial({
+          color: offline ? 0x64748b : 0xf59e0b,
+          transparent: true,
+          opacity: offline ? 0.18 : 0.9,
+          toneMapped: false,
+        })
+      );
+      beacon.position.set(0.42, 3.78, 0);
 
-    const windowGeo = new THREE.BoxGeometry(0.62, 0.32, 0.06);
-    const window1 = new THREE.Mesh(windowGeo, glassMat);
-    window1.position.set(0, 1.35, 0.66);
-    const window2 = new THREE.Mesh(windowGeo, glassMat);
-    window2.position.set(0, 1.78, 0.66);
+      const windowGeo = new THREE.BoxGeometry(0.62, 0.32, 0.06);
+      const window1 = new THREE.Mesh(windowGeo, glassMat);
+      window1.position.set(0, 1.35, 0.66);
+      const window2 = new THREE.Mesh(windowGeo, glassMat);
+      window2.position.set(0, 1.78, 0.66);
 
-    building.add(plinth, body, roof, antenna, beacon, window1, window2);
-    this.beacons.push({ mesh: beacon, phase: 0.7 });
-    return building;
-  }
+      building.add(plinth, body, roof, antenna, beacon, window1, window2);
+      this.beacons.push({ mesh: beacon, phase: 0.7, offline });
+      return building;
+    }
 
   sync(
     snapshot: MeshSnapshot | null,
@@ -121,7 +143,7 @@ export class MeshNetwork3DController {
       const isBase = Boolean(node.is_base_station);
 
       if (isBase) {
-        const building = this.buildBaseStation(pos, node.node_id);
+        const building = this.buildBaseStation(pos, node.node_id, !node.online);
         this.group.add(building);
         this.pickables.push(building);
         this.nodeObjects.set(node.node_id, building);
@@ -158,28 +180,13 @@ export class MeshNetwork3DController {
       }
     }
 
-    // Replay live traffic only. During failover the base is offline, so older
-    // paths through it are history — replaying them makes packets look like
-    // they are still routing to a dead base. Show buffered packets only,
-    // cut off at the node holding them.
-    const offlineBases = new Set(
-      (snapshot.nodes || [])
-        .filter((n) => n.is_base_station && n.online === false)
-        .map((n) => n.node_id)
-    );
-    const isolated = offlineBases.size > 0 || snapshot.state?.base_station_online === false;
-    const ranked = snapshot.packets
-      .slice()
-      .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
-    const paths = (isolated ? ranked.filter((p) => p.delivery_status === 'BUFFERED') : ranked).slice(0, 8);
+    const offlineBases = getOfflineBaseIds(snapshot.nodes);
+        const isolated = isBaseIsolated(snapshot);
+        const paths = getLiveAnimatedPackets(snapshot);
 
-    for (const packet of paths) {
-      let hopPath = packet.hop_path || [];
-      if (packet.delivery_status === 'BUFFERED' && packet.buffered_by_node_id) {
-        const idx = hopPath.indexOf(packet.buffered_by_node_id);
-        if (idx >= 0) hopPath = hopPath.slice(0, idx + 1);
-      }
-      if (isolated && hopPath.some((id) => offlineBases.has(id))) continue;
+        for (const packet of paths) {
+          const hopPath = getPacketPathForDisplay(packet);
+          if (isolated && hopPath.some((id) => offlineBases.has(id))) continue;
 
       const points: THREE.Vector3[] = [];
       for (let i = 0; i < hopPath.length - 1; i += 1) {

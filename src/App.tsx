@@ -1562,8 +1562,12 @@ export default function App() {
           )}
 
           {activeView === 'mesh-network' && (
-            <MeshNetworkView />
-          )}
+                      <MeshNetworkView
+                meshSnapshot={meshSnapshot}
+                onMeshSetBaseStation={handleMeshSetBaseStation}
+                busy={meshBusy}
+              />
+                    )}
 
           {(activeView === 'data-flow' || activeView === 'hardware') && (
             <DataFlowAndHardwareView
