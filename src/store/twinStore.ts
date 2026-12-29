@@ -66,8 +66,11 @@ interface TwinStoreState {
   sensorPlacementMode: boolean;
   selectedComponentId: string | null;
   customAsset: CustomBridgeAsset | null;
-  placedSensors: PlacedSensorMarker[];
-  customSensors: SensorDefinition[];
+    placedSensors: PlacedSensorMarker[];
+    customSensors: SensorDefinition[];
+    showMeshNetwork: boolean;
+    selectedMeshNodeId: string | null;
+    meshHudExpanded: boolean;
 
   // Recording & Replay
   isRecording: boolean;
@@ -125,10 +128,13 @@ interface TwinStoreState {
   setSensorPlacementMode: (v: boolean) => void;
   setSelectedComponentId: (id: string | null) => void;
   setCustomAsset: (asset: CustomBridgeAsset | null) => void;
-  addPlacedSensor: (marker: PlacedSensorMarker) => void;
-  clearPlacedSensors: () => void;
-  addCustomSensor: (sensor: SensorDefinition) => void;
-  removeCustomSensor: (sensorId: string) => void;
+    addPlacedSensor: (marker: PlacedSensorMarker) => void;
+    clearPlacedSensors: () => void;
+    setShowMeshNetwork: (v: boolean) => void;
+    setSelectedMeshNodeId: (id: string | null) => void;
+    setMeshHudExpanded: (v: boolean) => void;
+    addCustomSensor: (sensor: SensorDefinition) => void;
+    removeCustomSensor: (sensorId: string) => void;
 
   startRecording: () => void;
   pushRecordedFrame: (readings: TelemetryReading[]) => void;
@@ -183,8 +189,11 @@ export const useTwinStore = create<TwinStoreState>((set) => ({
   sensorPlacementMode: false,
   selectedComponentId: null,
   customAsset: null,
-  placedSensors: [],
-  customSensors: [],
+    placedSensors: [],
+    customSensors: [],
+    showMeshNetwork: true,
+    selectedMeshNodeId: null,
+    meshHudExpanded: true,
 
   isRecording: false,
   recordedFrames: [],
@@ -360,5 +369,8 @@ export const useTwinStore = create<TwinStoreState>((set) => ({
   setReplayIndex: (replayIndex) => set({ replayIndex }),
 
   setSerialState: (patch) => set(patch),
-  appendSerialLog: (line) => set((state) => ({ serialLogs: [...state.serialLogs.slice(-39), line] })),
-}));
+    appendSerialLog: (line) => set((state) => ({ serialLogs: [...state.serialLogs.slice(-39), line] })),
+    setShowMeshNetwork: (showMeshNetwork) => set({ showMeshNetwork }),
+    setSelectedMeshNodeId: (selectedMeshNodeId) => set({ selectedMeshNodeId }),
+    setMeshHudExpanded: (meshHudExpanded) => set({ meshHudExpanded }),
+  }));
