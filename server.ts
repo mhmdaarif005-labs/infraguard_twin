@@ -118,10 +118,22 @@ import {
   verifyDeviceToken,
   } from './server/platform/mesh.ts';
   import {
-    getTwinStatus, handleTwinControl, initTwinSchema, startTwin,
-  } from './server/twin/syntheticTwin.ts';
+      getTwinStatus, handleTwinControl, initTwinSchema, startTwin,
+    } from './server/twin/syntheticTwin.ts';
+    import {
+      getMeshSnapshot,
+      initMeshForAllBridges,
+      normalizeBridgeId,
+      setBaseStationStatus,
+      setSubstituteMasterOverride,
+      setWeatherAutoFailover,
+      sendTestMeshPacket,
+      VALID_FAULT_CAUSES,
+      verifyStoredMeshPacket,
+    } from './server/meshNetwork.ts';
+    import type { MeshFaultCause } from './src/types/infraguard.ts';
 
-  function escapeHtml(value: string): string {
+    function escapeHtml(value: string): string {
   return value
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
@@ -207,8 +219,9 @@ async function buildExpressApp(): Promise<express.Express> {
     console.log(`[durable-db] configured=${durableState.configured} restored=${durableState.restored} rows=${durableState.row_count}`);
   }
   ensurePlatformSchema();
-    initMeshSchema();
-    initTwinSchema();
+      initMeshSchema();
+      initMeshForAllBridges();
+      initTwinSchema();
       await initMeshRedis();
     ensureAdmins();
     await initPgSchema();
@@ -1211,18 +1224,111 @@ async function buildExpressApp(): Promise<express.Express> {
       });
 
       app.post('/api/mesh/beacon', (req: Request, res: Response) => {
-        const verified = verifyDeviceToken(getBearerToken(req));
-        if (!verified) return res.status(401).json({ error: 'Valid device JWT required' });
-        const node = recordBeacon(verified.sub, {
-          cellular_up: req.body?.cellular_up,
-          battery_pct: req.body?.battery_pct,
-          rssi: req.body?.rssi,
-        });
-        if (!node) return res.status(404).json({ error: 'Unknown mesh node' });
-        res.json({ ok: true, node });
-      });
+              const verified = verifyDeviceToken(getBearerToken(req));
+              if (!verified) return res.status(401).json({ error: 'Valid device JWT required' });
+              const node = recordBeacon(verified.sub, {
+                cellular_up: req.body?.cellular_up,
+                battery_pct: req.body?.battery_pct,
+                rssi: req.body?.rssi,
+              });
+              if (!node) return res.status(404).json({ error: 'Unknown mesh node' });
+              res.json({ ok: true, node });
+            });
 
-      // Substitute-master ingest path: device JWT + X-Epoch-Id, idempotent, priority-0 fast lane.
+            app.get('/api/mesh/state', (req: Request, res: Response) => {
+              const bridgeId = normalizeBridgeId(req.query.bridge_id ? String(req.query.bridge_id) : undefined);
+              const packetLimit = Math.min(200, Math.max(10, Number(req.query.packet_limit) || 50));
+              const eventLimit = Math.min(120, Math.max(10, Number(req.query.event_limit) || 40));
+              res.json(getMeshSnapshot(bridgeId, { packetLimit, eventLimit }));
+            });
+
+            app.post('/api/mesh/base-station', ingestLimiter, (req: Request, res: Response) => {
+              try {
+                const bridgeId = normalizeBridgeId(req.body?.bridge_id ? String(req.body.bridge_id) : undefined);
+                if (typeof req.body?.online !== 'boolean') {
+                  return res.status(400).json({ ok: false, error: 'Boolean "online" field is required.' });
+                }
+                const rawCause = req.body?.cause ? String(req.body.cause).trim() : undefined;
+                if (rawCause && !VALID_FAULT_CAUSES.has(rawCause)) {
+                  return res.status(400).json({ ok: false, error: 'Invalid network fault cause.' });
+                }
+                const cause = rawCause as MeshFaultCause | undefined;
+                const detail = typeof req.body?.detail === 'string' ? req.body.detail.slice(0, 260) : undefined;
+                const immediateFlush = Boolean(req.body?.immediate_flush);
+                const user = getUserFromSessionToken(getSessionTokenFromRequest(req));
+                const actor = user?.email || 'Operator';
+
+                let snapshot = setBaseStationStatus(bridgeId, req.body.online, {
+                  cause,
+                  detail,
+                  actor,
+                  immediateFlush,
+                });
+
+                if (!req.body.online && Boolean(req.body?.emit_probe)) {
+                  const probeNodes: Array<{ nodeId: string; sensorId: string }> = [
+                    { nodeId: 'NODE-Z1', sensorId: 'SEN-01' },
+                    { nodeId: 'NODE-Z3', sensorId: 'SEN-06' },
+                    { nodeId: 'NODE-Z6', sensorId: 'SEN-09' },
+                  ];
+                  for (const p of probeNodes) {
+                    try {
+                      const sent = sendTestMeshPacket(bridgeId, p);
+                      snapshot = sent.snapshot;
+                    } catch {
+                      // Skip offline nodes
+                    }
+                  }
+                }
+
+                return res.json({ ok: true, snapshot, sync_manifest: getSyncManifest() });
+              } catch (err: any) {
+                return res.status(400).json({ ok: false, error: err?.message || 'Unable to update base station state.' });
+              }
+            });
+
+            app.post('/api/mesh/sub-master', ingestLimiter, (req: Request, res: Response) => {
+              try {
+                const bridgeId = normalizeBridgeId(req.body?.bridge_id ? String(req.body.bridge_id) : undefined);
+                const rawNode = req.body?.node_id;
+                const nodeId = rawNode === null || rawNode === undefined || rawNode === '' ? null : String(rawNode).trim().slice(0, 32);
+                const user = getUserFromSessionToken(getSessionTokenFromRequest(req));
+                const snapshot = setSubstituteMasterOverride(bridgeId, nodeId, user?.email || 'Operator');
+                return res.json({ ok: true, snapshot, sync_manifest: getSyncManifest() });
+              } catch (err: any) {
+                return res.status(400).json({ ok: false, error: err?.message || 'Unable to update substitute master.' });
+              }
+            });
+
+            app.post('/api/mesh/weather-auto', ingestLimiter, (req: Request, res: Response) => {
+              const bridgeId = normalizeBridgeId(req.body?.bridge_id ? String(req.body.bridge_id) : undefined);
+              const enabled = Boolean(req.body?.enabled);
+              const snapshot = setWeatherAutoFailover(bridgeId, enabled);
+              return res.json({ ok: true, snapshot });
+            });
+
+            app.post('/api/mesh/packet/test', ingestLimiter, (req: Request, res: Response) => {
+              try {
+                const bridgeId = normalizeBridgeId(req.body?.bridge_id ? String(req.body.bridge_id) : undefined);
+                const sensorId = req.body?.sensor_id ? String(req.body.sensor_id).trim().slice(0, 32) : undefined;
+                const nodeId = req.body?.node_id ? String(req.body.node_id).trim().slice(0, 32) : undefined;
+                const summary = req.body?.summary ? String(req.body.summary).trim().slice(0, 140) : undefined;
+                const result = sendTestMeshPacket(bridgeId, { sensorId, nodeId, summary });
+                return res.json({ ok: true, ...result });
+              } catch (err: any) {
+                return res.status(400).json({ ok: false, error: err?.message || 'Unable to emit test LoRaWAN packet.' });
+              }
+            });
+
+            app.get('/api/mesh/packet/:packetId/verify', (req: Request, res: Response) => {
+              const result = verifyStoredMeshPacket(String(req.params.packetId || ''));
+              if (!result.ok) {
+                return res.status(404).json(result);
+              }
+              return res.json(result);
+            });
+
+            // Substitute-master ingest path: device JWT + X-Epoch-Id, idempotent, priority-0 fast lane.
       app.post('/api/telemetry/override', ingestLimiter, (req: Request, res: Response) => {
         if (!getFlag('multi_node_failover')) return res.status(503).json({ error: 'multi_node_failover is disabled' });
         const rawEpoch = Number(req.headers['x-epoch-id'] || 0);

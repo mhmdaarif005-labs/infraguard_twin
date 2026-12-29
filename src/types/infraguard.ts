@@ -1,4 +1,4 @@
-export type SourceMode = 'HARDWARE_MQTT' | 'CALIBRATED_SYNTH' | 'SIMULATION' | 'DEMO';
+export type SourceMode = 'HARDWARE_MQTT' | 'SIMULATION' | 'DEMO' | 'CALIBRATED_SYNTH';
 
 export type Severity = 'CRITICAL' | 'WARNING' | 'INFO';
 
@@ -31,11 +31,12 @@ export type NavView =
   | 'analytics'
   | 'scenarios'
   | 'bridge-models'
-  | 'alerts'
+    | 'ml-models'
+    | 'alerts'
+  | 'mesh-network'
   | 'data-flow'
   | 'hardware'
-  | 'settings'
-  | 'admin';
+  | 'settings';
 
 export interface CustomBridgeAsset {
   id: string;
@@ -321,7 +322,7 @@ export interface VehicleRoutingState {
 
 export interface SyncRootFileInfo {
   relative_path: string;
-  category: 'manifest' | 'telemetry' | 'routing' | 'alerts' | 'reports' | 'database' | 'bridges';
+  category: 'manifest' | 'telemetry' | 'routing' | 'alerts' | 'reports' | 'database' | 'bridges' | 'network';
   size_bytes: number;
   updated_at: string;
 }
@@ -342,4 +343,135 @@ export interface SyncManifest {
   };
   files: SyncRootFileInfo[];
 }
+
+export type MeshOperatingMode = 'NORMAL' | 'FAILOVER' | 'FLUSHING';
+export type MeshElectionMode = 'AUTO' | 'MANUAL';
+export type MeshNodeRole = 'MASTER' | 'SUB_MASTER' | 'SLAVE' | 'OFFLINE';
+export type MeshFaultCause =
+  | 'NONE'
+  | 'BASE_POWER_LOSS'
+  | 'BACKHAUL_FIBER_CUT'
+  | 'STORM_ATTENUATION'
+  | 'RF_INTERFERENCE'
+  | 'GATEWAY_UPLINK_CUT'
+  | 'MANUAL_DRILL';
+export type MeshPacketVerificationStatus = 'VERIFIED' | 'FAILED' | 'DUPLICATE';
+export type MeshPacketDeliveryStatus =
+  | 'DELIVERED_VERIFIED'
+  | 'BUFFERED'
+  | 'FLUSHED_VERIFIED'
+  | 'DROPPED';
+export type MeshEventType =
+  | 'BASE_CUTOFF'
+  | 'BASE_RECONNECTED'
+  | 'SUB_MASTER_ELECTED'
+  | 'MANUAL_OVERRIDE'
+  | 'FLUSH_COMPLETED'
+  | 'WEATHER_TRIGGER'
+  | 'MESH_INITIALIZED'
+  | 'PROBE_SENT'
+  | (string & {});
+
+export interface MeshStateRecord {
+  bridge_id: string;
+  mode: MeshOperatingMode;
+  base_station_online: boolean;
+  fault_cause: MeshFaultCause;
+  fault_detail: string;
+  weather_auto_failover: boolean;
+  election_mode: MeshElectionMode;
+  active_master_id: string;
+  sub_master_id: string | null;
+  manual_sub_master_id: string | null;
+  buffered_count: number;
+  last_flush_count: number;
+  last_flush_at: string | null;
+  total_delivered: number;
+  total_flushed: number;
+  total_verified: number;
+  updated_at: string;
+}
+
+export interface MeshNodeRecord {
+  node_id: string;
+  bridge_id: string;
+  label: string;
+  short_label: string;
+  zone_id: string;
+  is_base_station: boolean;
+  sensor_ids: string[];
+  position_3d: [number, number, number];
+  role: MeshNodeRole;
+  online: boolean;
+  battery_pct: number;
+  rssi_dbm: number;
+  snr_db: number;
+  spreading_factor: number;
+  frequency_mhz: number;
+  election_score: number;
+  last_seq: number;
+  packets_sent: number;
+  packets_buffered: number;
+  updated_at: string;
+}
+
+export interface MeshPacketRecord {
+  packet_id: string;
+  bridge_id: string;
+  origin_sensor_id: string;
+  origin_node_id: string;
+  seq_num: number;
+  hop_path: string[];
+  frequency_band: string;
+  spreading_factor: number;
+  rssi_dbm: number;
+  snr_db: number;
+  airtime_ms: number;
+  payload_summary: string;
+  payload_json: string;
+  checksum_sha256: string;
+  verification_status: MeshPacketVerificationStatus;
+  delivery_status: MeshPacketDeliveryStatus;
+  buffered_by_node_id: string | null;
+  created_at: string;
+  flushed_at: string | null;
+  verified_at: string | null;
+}
+
+export interface MeshScoreSnapshotItem {
+  node_id: string;
+  score: number;
+  rssi_dbm: number;
+  snr_db?: number;
+  battery_pct: number;
+}
+
+export interface MeshEventRecord {
+  event_id: string;
+  bridge_id: string;
+  event_type: MeshEventType;
+  title: string;
+  detail: string;
+  actor: string;
+  score_snapshot: MeshScoreSnapshotItem[];
+  created_at: string;
+}
+
+export interface MeshBandPlan {
+  region: string;
+  bandwidth_khz: number;
+  coding_rate: string;
+  device_class: string;
+  base_frequency_mhz: number;
+}
+
+export interface MeshSnapshot {
+  bridge_id: string;
+  state: MeshStateRecord;
+  nodes: MeshNodeRecord[];
+  packets: MeshPacketRecord[];
+  events: MeshEventRecord[];
+  band_plan: MeshBandPlan;
+}
+
 
