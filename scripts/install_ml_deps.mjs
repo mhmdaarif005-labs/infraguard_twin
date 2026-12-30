@@ -35,13 +35,29 @@ const venvBin = path.join(VENV, isWin ? 'Scripts' : 'bin');
 const venvPython = path.join(venvBin, isWin ? 'python.exe' : 'python');
 const venvPip = path.join(venvBin, isWin ? 'pip.exe' : 'pip');
 
+// Fast path: if the interpreter already has everything, skip pip entirely.
+// On a warm local machine this keeps `npm run build` to a single Vite pass;
+// on a fresh Render box the check fails and the installs below still run.
+const importsOk = run(py, ['-c', 'import numpy, onnxruntime, pandas; print("ok")']);
+if (importsOk.ok) {
+  log('system interpreter already has numpy, onnxruntime, pandas -- skipping pip installs');
+  process.exit(0);
+}
+
 let venvOk = false;
-if (!existsSync(venvPython)) {
+if (existsSync(venvPython)) {
+  const probe = run(venvPython, ['-c', 'import numpy, onnxruntime, pandas; print("ok")']);
+  if (probe.ok) {
+    venvOk = true;
+    log('.venv already has light ML deps -- reusing');
+  }
+}
+if (!venvOk && !existsSync(venvPython)) {
   log('creating venv .venv ...');
   const cr = run(py, ['-m', 'venv', '.venv']);
   if (!cr.ok) { log('WARNING: venv creation failed:', cr.out.trim().slice(0, 200)); }
 }
-if (existsSync(venvPython)) {
+if (existsSync(venvPython) && !venvOk) {
   log('installing light ML deps into venv (numpy, onnxruntime, pandas) ...');
   const r = run(venvPip, ['install', '--no-input', '--quiet', '--disable-pip-version-check', ...LIGHT_DEPS]);
   if (r.ok) { venvOk = true; log('OK: .venv ready with ' + LIGHT_DEPS.join(', ')); }

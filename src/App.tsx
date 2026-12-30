@@ -574,27 +574,6 @@ export default function App() {
   const playbackPaused = useTwinStore((s) => s.playbackPaused);
   const autoStreamWhenIdle = usePreferencesStore((s) => s.preferences.simulation.autoStreamWhenIdle);
 
-  // True while real hardware data has arrived in the last 30 seconds
-  const [hardwareLive, setHardwareLive] = useState(false);
-  useEffect(() => {
-    const es = new EventSource('/api/stream');
-    let timer: number | undefined;
-    es.addEventListener('telemetry_update', (ev) => {
-      try {
-        if (JSON.parse((ev as MessageEvent).data).source_mode !== 'HARDWARE_MQTT') return;
-      } catch {
-        return;
-      }
-      setHardwareLive(true);
-      window.clearTimeout(timer);
-      timer = window.setTimeout(() => setHardwareLive(false), 30000);
-    });
-    return () => {
-      window.clearTimeout(timer);
-      es.close();
-    };
-  }, []);
-
   useEffect(() => {
     if (scenarioStatus !== 'running' || !activeTimedScenario || pageHidden) return;
     let accumEmitSec = 0;
@@ -673,7 +652,6 @@ export default function App() {
       scenarioStatus === 'running' ||
       sourceMode === 'HARDWARE_MQTT' ||
       mqttStatus.connected ||
-      hardwareLive ||
       sensors.length === 0
     ) {
       return;
@@ -771,7 +749,7 @@ export default function App() {
     }, tickIntervalMs);
 
     return () => window.clearInterval(timer);
-  }, [loading, pageHidden, playbackPaused, autoStreamWhenIdle, scenarioStatus, sourceMode, mqttStatus.connected, hardwareLive, playbackSpeed, sensors, selectedBridgeId]);
+  }, [loading, pageHidden, playbackPaused, autoStreamWhenIdle, scenarioStatus, sourceMode, mqttStatus.connected, playbackSpeed, sensors, selectedBridgeId]);
 
   const getAuthHeaders = (): Record<string, string> => ({ 'Content-Type': 'application/json' });
 
@@ -798,6 +776,14 @@ export default function App() {
       // ignore transient mesh refresh error
     }
   }, [selectedBridgeId]);
+
+  useEffect(() => {
+    void handleRefreshMesh();
+    const timer = window.setInterval(() => {
+      void handleRefreshMesh();
+    }, 3000);
+    return () => window.clearInterval(timer);
+  }, [handleRefreshMesh]);
 
   const handleMeshSetBaseStation = async (online: boolean, cause: MeshFaultCause = 'BASE_POWER_LOSS') => {
     setMeshBusy(true);

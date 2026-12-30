@@ -12,7 +12,6 @@
 //
 // Flag: 'twin_simulated_network' (default on). Off -> twin stops, no twin events,
 // /api/twin/control returns 503 (current behavior restored).
-import { isHardwareLive } from '../hardwareState.ts';
 import { spawn, type ChildProcess } from 'child_process';
 import path from 'path';
 import { readFileSync, existsSync } from 'fs';
@@ -294,7 +293,7 @@ function ensureQueue(): void {
 }
 
 async function tick(): Promise<void> {
-  if (!running || isHardwareLive()) return;
+  if (!running) return;
   tickCount += 1;
   try {
     beaconNodes();

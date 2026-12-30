@@ -122,9 +122,10 @@ export const OverviewAndTwinView: React.FC<OverviewAndTwinViewProps> = ({
   onQuickAcknowledge,
   onEscalateNow,
   isTriggering,
-  darkMode,
-  mqttConnected = false,
-}) => {
+    darkMode,
+    mqttConnected = false,
+    onOpenMeshTab,
+  }) => {
   const {
     weather,
     floodWaterEnabled,
@@ -349,24 +350,33 @@ export const OverviewAndTwinView: React.FC<OverviewAndTwinViewProps> = ({
         </div>
 
         <div className="flex items-center gap-2 max-w-full overflow-x-auto">
-          <span className="text-xs text-slate-500 dark:text-slate-400 whitespace-nowrap shrink-0">Twin Speed</span>
-          <div className="flex items-center gap-1 rounded-lg bg-slate-100 dark:bg-slate-800 p-1">
-            {SPEEDS.map((sp) => (
-              <button
-                key={sp}
-                type="button"
-                onClick={() => onChangePlaybackSpeed(sp)}
-                className={`px-2 py-1 min-h-[34px] sm:min-h-0 text-xs font-mono rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                  playbackSpeed === sp
-                    ? 'bg-sky-600 text-white'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-                }`}
-              >
-                {sp}x
-              </button>
-            ))}
-          </div>
-        </div>
+                  <span className="text-xs text-slate-500 dark:text-slate-400 whitespace-nowrap shrink-0">Twin Speed</span>
+                  <div className="flex items-center gap-1 rounded-lg bg-slate-100 dark:bg-slate-800 p-1">
+                    {SPEEDS.map((sp) => (
+                      <button
+                        key={sp}
+                        type="button"
+                        onClick={() => onChangePlaybackSpeed(sp)}
+                        className={`px-2 py-1 min-h-[34px] sm:min-h-0 text-xs font-mono rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                          playbackSpeed === sp
+                            ? 'bg-sky-600 text-white'
+                            : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                        }`}
+                      >
+                        {sp}x
+                      </button>
+                    ))}
+                  </div>
+                  {onOpenMeshTab && (
+                    <button
+                      type="button"
+                      onClick={onOpenMeshTab}
+                      className="ml-1 inline-flex items-center rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1 text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer whitespace-nowrap"
+                    >
+                      Mesh Network · live packet flow
+                    </button>
+                  )}
+                </div>
       </div>
 
       {/* Live Overhead LED Gantry & Vehicle Routing / Engineer Incident Bar */}
