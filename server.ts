@@ -69,6 +69,7 @@ import {
   sendTelegramMessage,
   sendWhatsAppWebhook,
 } from './server/pipeline.ts';
+import { registerMlRoutes } from './server/ml.ts';
 import {
   getSyncManifest,
   readSyncedFile,
@@ -103,8 +104,6 @@ import { attachUser, ensureAdmins, requireAdmin, requireAuth } from './server/pl
 import { getLLMStatus } from './server/platform/llm.ts';
 import { getPubSubMode, initPubSub } from './server/platform/pubsub.ts';
 import { auxiliaryModelConfig, proxyAuxiliaryInference } from './server/platform/auxiliaryMl.ts';
-import { registerMlRoutes } from './server/ml.ts';
-import { isHardwareLive, markHardwareSeen } from './server/hardwareState.ts';
 import { initSsePubSub } from './server/pipeline.ts';
 import { getDurableDatabaseStatus, hydrateFromDurable, isDurableDatabaseConfigured, persistDurableSnapshot } from './server/durableSnapshot.ts';
 
@@ -369,24 +368,15 @@ async function buildExpressApp(): Promise<express.Express> {
   });
 
   // Node-RED / ESP32 / n8n / Hermes Ingestion Endpoint (open optional simulated/live ingest)
-  // ML status, prediction, dataset and verification routes
-  registerMlRoutes(app);
-
   app.post(['/api/ingest', '/api/ingest/nodered', '/api/ingest/esp32'], ingestLimiter, async (req: Request, res: Response) => {
     try {
       const body = typeof req.body === 'string' ? { raw_line: req.body } : req.body || {};
-      const sourceMode = VALID_SOURCE_MODES.has(String(body.source_mode || '')) ? body.source_mode : 'HARDWARE_MQTT';
-      // Ignore simulated data while real hardware is sending
-      if ((sourceMode === 'SIMULATION' || sourceMode === 'DEMO') && isHardwareLive()) {
-        return res.json({ skipped: true, reason: 'hardware is live' });
-      }
       const result = await runIngestionPipeline({
         ...body,
-        source_mode: sourceMode,
+        source_mode: VALID_SOURCE_MODES.has(String(body.source_mode || '')) ? body.source_mode : 'HARDWARE_MQTT',
         gmailAccessToken: getBearerToken(req),
         reqOrigin: getSafeReqOrigin(req),
       });
-      if (sourceMode === 'HARDWARE_MQTT') markHardwareSeen();
       res.json(result);
     } catch (err: any) {
       res.status(400).json({ error: err?.message || 'Ingestion failed' });
@@ -1633,10 +1623,13 @@ async function buildExpressApp(): Promise<express.Express> {
   }
 
   // Initial sync of organized database & sensor files into infraguard_data/
-  syncAllWorkspaceData();
-  if (isDurableDatabaseConfigured()) await persistDurableSnapshot();
+    syncAllWorkspaceData();
+    if (isDurableDatabaseConfigured()) await persistDurableSnapshot();
 
-  // Mount Vite middleware in dev, or static dist in standalone production
+    // ML model registry, inference, verification report and predictions
+    registerMlRoutes(app);
+
+    // Mount Vite middleware in dev, or static dist in standalone production
   const isProd = process.env.NODE_ENV === 'production';
   if (!isVercel) {
     if (!isProd) {
