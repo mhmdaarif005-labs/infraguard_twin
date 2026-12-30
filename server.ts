@@ -104,7 +104,6 @@ import { attachUser, ensureAdmins, requireAdmin, requireAuth } from './server/pl
 import { getLLMStatus } from './server/platform/llm.ts';
 import { getPubSubMode, initPubSub } from './server/platform/pubsub.ts';
 import { auxiliaryModelConfig, proxyAuxiliaryInference } from './server/platform/auxiliaryMl.ts';
-import { registerMlRoutes } from './server/ml.ts';
 import { isHardwareLive, markHardwareSeen } from './server/hardwareState.ts';
 import { initSsePubSub } from './server/pipeline.ts';
 import { getDurableDatabaseStatus, hydrateFromDurable, isDurableDatabaseConfigured, persistDurableSnapshot } from './server/durableSnapshot.ts';
@@ -375,9 +374,6 @@ async function buildExpressApp(): Promise<express.Express> {
   });
 
   // Node-RED / ESP32 / n8n / Hermes Ingestion Endpoint (open optional simulated/live ingest)
-  // ML status, prediction, dataset and verification routes
-  registerMlRoutes(app);
-
   app.post(['/api/ingest', '/api/ingest/nodered', '/api/ingest/esp32'], ingestLimiter, async (req: Request, res: Response) => {
     try {
       const body = typeof req.body === 'string' ? { raw_line: req.body } : req.body || {};
