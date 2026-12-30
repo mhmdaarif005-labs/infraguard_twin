@@ -69,7 +69,7 @@ import {
   sendTelegramMessage,
   sendWhatsAppWebhook,
 } from './server/pipeline.ts';
-import { registerMlRoutes } from './server/ml.ts';
+import { registerMlRoutes, startMlSupervisor } from './server/ml.ts';
 import {
   getSyncManifest,
   readSyncedFile,
@@ -1691,7 +1691,8 @@ function startAuxiliaryInference(): void {
 
 if (isMainModule && !process.env.VERCEL) {
   startAuxiliaryInference();
-  createApp()
+    startMlSupervisor();
+    createApp()
     .then((app) => {
       const PORT = Number(process.env.PORT) || 3000;
       app.listen(PORT, '0.0.0.0', () => {

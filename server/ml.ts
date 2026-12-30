@@ -18,6 +18,8 @@ const BASE_URL = `http://127.0.0.1:${PORT}`;
 let mlChild: ChildProcess | null = null;
 let mlReady = false;
 let mlReadyPromise: Promise<boolean> | null = null;
+let mlSupervisorRunning = false;
+let mlSupervisorTimer: ReturnType<typeof setTimeout> | null = null;
 
 function readJson<T>(filePath: string): T | null {
   try {
@@ -87,9 +89,10 @@ export function startMlService(): Promise<boolean> {
     mlChild.stdout?.on('data', (chunk) => process.stdout.write(`[ml] ${chunk}`));
     mlChild.stderr?.on('data', (chunk) => process.stderr.write(`[ml] ${chunk}`));
     mlChild.on('exit', (code, signal) => {
-      mlReady = false;
-      console.warn(`[ml] window inference service exited code=${code} signal=${signal}`);
-    });
+          mlReady = false;
+          mlReadyPromise = null;
+          console.warn(`[ml] window inference service exited code=${code} signal=${signal}`);
+        });
 
     mlReady = await waitForHealth(20_000);
     if (mlReady) {
@@ -101,9 +104,46 @@ export function startMlService(): Promise<boolean> {
   })();
 
   return mlReadyPromise;
-}
+  }
 
-export type MLStatus = {
+  function resetMlServiceForRetry(): void {
+    if (mlChild) {
+      try { mlChild.kill('SIGTERM'); } catch { /* ignore */ }
+      mlChild = null;
+    }
+    mlReady = false;
+    mlReadyPromise = null;
+  }
+
+  /**
+   * Start the ONNX window service automatically with the web server and keep it
+   * alive. The site can boot before inference is ready; this supervisor retries
+   * until the service answers /health, and restarts it if the child exits.
+   */
+  export async function startMlSupervisor(): Promise<void> {
+    if (process.env.ML_SERVICE_DISABLED === '1') return;
+    if (mlSupervisorRunning) return;
+    mlSupervisorRunning = true;
+
+    const attempt = async (): Promise<void> => {
+      if (process.env.ML_SERVICE_DISABLED === '1') {
+        mlSupervisorRunning = false;
+        return;
+      }
+      const ok = await startMlService();
+      if (ok) {
+        mlSupervisorRunning = false;
+        return;
+      }
+      resetMlServiceForRetry();
+      if (mlSupervisorTimer) clearTimeout(mlSupervisorTimer);
+      mlSupervisorTimer = setTimeout(() => { void attempt(); }, 5_000);
+    };
+
+    void attempt();
+  }
+
+  export type MLStatus = {
   ok: boolean;
   generated_at: string;
   model: any | null;
