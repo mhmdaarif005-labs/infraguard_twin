@@ -1,6 +1,8 @@
 import 'dotenv/config';
 import crypto from 'crypto';
 import express, { type NextFunction, type Request, type Response } from 'express';
+import { spawn, spawnSync } from 'child_process';
+import { existsSync } from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { DEFAULT_GMAIL_RECIPIENT } from './server/defaults.ts';
@@ -22,6 +24,7 @@ import {
   getRoutingSettings,
   getTelemetryHistory,
   getVehicleRoutingState,
+  initPgSchema,
   insertNotificationLog,
   listAcknowledgments,
   listAllVehicleRoutingStates,
@@ -82,7 +85,55 @@ import type {
   VehicleRoutingMode,
 } from './src/types/infraguard.ts';
 
-function escapeHtml(value: string): string {
+import {
+  addAuditLog,
+  ensurePlatformSchema,
+  getFlag,
+  listAuditLogs,
+  listFlags,
+  setFlag,
+} from './server/platform/store.ts';
+import {
+  countVaultEntries,
+  deleteVaultEntry,
+  listVaultEntries,
+  putVaultEntry,
+} from './server/platform/vault.ts';
+import { attachUser, ensureAdmins, requireAdmin, requireAuth } from './server/platform/rbac.ts';
+import { getLLMStatus } from './server/platform/llm.ts';
+import { getPubSubMode, initPubSub } from './server/platform/pubsub.ts';
+import { auxiliaryModelConfig, proxyAuxiliaryInference } from './server/platform/auxiliaryMl.ts';
+import { initSsePubSub } from './server/pipeline.ts';
+import { getDurableDatabaseStatus, hydrateFromDurable, isDurableDatabaseConfigured, persistDurableSnapshot } from './server/durableSnapshot.ts';
+
+import {
+  flushOverrides,
+  handleOverride,
+  initMeshSchema,
+  initMeshRedis,
+  meshStatus,
+  recordBeacon,
+  restoreMaster,
+  simulateMasterCutoff,
+  verifyDeviceToken,
+  } from './server/platform/mesh.ts';
+  import {
+      getTwinStatus, handleTwinControl, initTwinSchema, startTwin,
+    } from './server/twin/syntheticTwin.ts';
+    import {
+      getMeshSnapshot,
+      initMeshForAllBridges,
+      normalizeBridgeId,
+      setBaseStationStatus,
+      setSubstituteMasterOverride,
+      setWeatherAutoFailover,
+      sendTestMeshPacket,
+      VALID_FAULT_CAUSES,
+      verifyStoredMeshPacket,
+    } from './server/meshNetwork.ts';
+    import type { MeshFaultCause } from './src/types/infraguard.ts';
+
+    function escapeHtml(value: string): string {
   return value
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
@@ -98,7 +149,7 @@ function getBearerToken(req: Request): string | null {
   return token.length > 10 && token.length < 4096 ? token : null;
 }
 
-const VALID_SOURCE_MODES = new Set<string>(['HARDWARE_MQTT', 'SIMULATION', 'DEMO']);
+const VALID_SOURCE_MODES = new Set<string>(['HARDWARE_MQTT', 'CALIBRATED_SYNTH', 'SIMULATION', 'DEMO']);
 const VALID_FORMATS = new Set<string>(['CSV', 'JSON', 'SUMMARY']);
 const VALID_PROFILE_MODES = new Set<string>(['LIVE', 'ESCALATION', 'DUPLICATE_TEST']);
 const VALID_SEVERITIES = new Set<string>(['INFO', 'WARNING', 'CRITICAL']);
@@ -163,6 +214,23 @@ export function createApp(): Promise<express.Express> {
 
 async function buildExpressApp(): Promise<express.Express> {
   const app = express();
+  const durableState = await hydrateFromDurable();
+  if (durableState.configured) {
+    console.log(`[durable-db] configured=${durableState.configured} restored=${durableState.restored} rows=${durableState.row_count}`);
+  }
+  ensurePlatformSchema();
+      initMeshSchema();
+      initMeshForAllBridges();
+      initTwinSchema();
+      await initMeshRedis();
+    ensureAdmins();
+    await initPgSchema();
+    initSsePubSub();
+        await initPubSub();
+      if (getFlag('twin_simulated_network')) {
+        void startTwin().catch((e) => console.warn('[twin] failed to start:', (e as Error).message));
+      }
+      app.use(attachUser);
   app.disable('x-powered-by');
   app.set('trust proxy', 1);
   app.use((_req: Request, res: Response, next: NextFunction) => {
@@ -176,6 +244,14 @@ async function buildExpressApp(): Promise<express.Express> {
     });
     app.use(express.json({ limit: '1mb' }));
     app.use(express.text({ type: ['text/plain'], limit: '256kb' }));
+    if (isDurableDatabaseConfigured()) {
+      app.use((_req: Request, res: Response, next: NextFunction) => {
+        res.on('finish', () => {
+          if (res.statusCode < 500) void persistDurableSnapshot();
+        });
+        next();
+      });
+    }
 
     const apiLimiter = createRateLimiter(300, 60_000);
     app.use('/api', (req: Request, res: Response, next: NextFunction) => {
@@ -202,6 +278,8 @@ async function buildExpressApp(): Promise<express.Express> {
       uptime_seconds: Math.round(process.uptime()),
       storage: {
               persistent_disk_configured: Boolean(process.env.RENDER_DISK_PATH?.trim()),
+              durable_database_configured: isDurableDatabaseConfigured(),
+              durable_database_provider: isDurableDatabaseConfigured() ? 'postgres_snapshot' : null,
               rows_total:
                 dbSummary.telemetry_rows +
                 dbSummary.alerts_rows +
@@ -210,6 +288,10 @@ async function buildExpressApp(): Promise<express.Express> {
             },
       timestamp: new Date().toISOString(),
     });
+  });
+
+  app.get('/api/storage/durable', async (_req: Request, res: Response) => {
+    res.json(await getDurableDatabaseStatus());
   });
 
   // SSE live telemetry & alert updates (no proxy buffering)
@@ -300,6 +382,82 @@ async function buildExpressApp(): Promise<express.Express> {
     }
   });
 
+  app.post('/api/ml/sync-stream', requireAdmin, ingestLimiter, async (req: Request, res: Response) => {
+    if (!getFlag('elephant_goldfish_ml')) return res.status(503).json({ error: 'elephant_goldfish_ml is disabled' });
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const readings = Array.isArray(body.readings) ? body.readings.slice(0, 128) : [];
+    if (!readings.length || readings.some((reading: any) => !Number.isFinite(Number(reading?.raw_value)))) {
+      return res.status(400).json({ error: 'readings must contain finite raw_value entries' });
+    }
+    try {
+      const result = await runIngestionPipeline({
+        source_mode: 'CALIBRATED_SYNTH',
+        bridge_id: typeof body.bridge_id === 'string' ? body.bridge_id : undefined,
+        readings: readings.map((reading: any) => ({
+          sensor_id: typeof reading.sensor_id === 'string' ? reading.sensor_id : undefined,
+          esp32_field: typeof reading.esp32_field === 'string' ? reading.esp32_field : undefined,
+          raw_value: Number(reading.raw_value),
+          anomaly_cause: typeof reading.anomaly_cause === 'string' ? reading.anomaly_cause : undefined,
+        })),
+        useAi: false,
+        skipNotificationDispatch: true,
+      });
+
+      // Best-effort live ONNX fault classification over the calibrated readings.
+      // Runs the exported fault_classifier.onnx via Python (onnxruntime). Degrades
+      // gracefully to deterministic_pipeline if Python/onnxruntime is unavailable.
+      const py = process.env.PYTHON_CMD || 'python3';
+      const script = path.join(process.cwd(), 'ml_engine', 'run_sync_inference.py');
+      const payload = JSON.stringify({
+        readings: result.readings.map((r: any) => ({
+          sensor_id: r.sensor_id,
+          calibrated_value: r.calibrated_value,
+        })),
+      });
+      let ml: {
+        backend?: string;
+        prediction?: string;
+        class_id?: number;
+        probabilities?: number[];
+        features_used?: number;
+        note?: string;
+      } | undefined;
+      try {
+        const out = spawnSync(py, [script], {
+          input: payload,
+          encoding: 'utf-8',
+          maxBuffer: 1024 * 1024,
+          timeout: 15000,
+        });
+        if (out.status === 0 && out.stdout) {
+          ml = JSON.parse(out.stdout);
+        }
+      } catch {
+        // best-effort only; fall through to deterministic_pipeline
+      }
+
+      res.json({
+        source_mode: 'CALIBRATED_SYNTH',
+        is_simulated: false,
+        model_stream: ml ? 'onnx_inference' : 'calibrated_ingestion',
+        inference_backend: ml ? 'onnx_fault_classifier' : 'deterministic_pipeline',
+        sse_event: 'calibrated_stream_update',
+        ...(ml
+          ? {
+              ml_prediction: ml.prediction,
+              ml_class_id: ml.class_id,
+              ml_probabilities: ml.probabilities,
+              ml_features_used: ml.features_used,
+              ml_note: ml.note,
+            }
+          : {}),
+        ...result,
+      });
+    } catch (err: any) {
+      res.status(400).json({ error: err?.message || 'Calibrated stream failed' });
+    }
+  });
+
   // Trigger built-in scenarios
   app.post('/api/scenarios/trigger', ingestLimiter, async (req: Request, res: Response) => {
     try {
@@ -316,6 +474,12 @@ async function buildExpressApp(): Promise<express.Express> {
       const sourceMode = rawSourceMode as SourceMode;
       const gmailToken = getBearerToken(req);
       const reqOrigin = getSafeReqOrigin(req);
+
+      if (scenarioId === 'master-node-cutoff') {
+        if (!getFlag('multi_node_failover')) return res.status(503).json({ error: 'multi_node_failover is disabled' });
+        const mesh = await simulateMasterCutoff();
+                return res.json({ scenario_id: scenarioId, source_mode: sourceMode, mesh });
+      }
 
       if (scenarioId === 'monsoon-runoff') {
         const result = await runIngestionPipeline({
@@ -522,9 +686,9 @@ async function buildExpressApp(): Promise<express.Express> {
     });
   });
 
-  app.post('/api/alerts/acknowledge', (req: Request, res: Response) => {
+  app.post('/api/alerts/acknowledge', requireAuth, (req: Request, res: Response) => {
     const alertId = String(req.body?.alert_id || '').trim().slice(0, 64);
-    const acknowledgedBy = String(req.body?.acknowledged_by || '').trim().slice(0, 80);
+    const acknowledgedBy = String(req.body?.acknowledged_by || req.igUser?.email || '').trim().slice(0, 80);
     const actionTaken = (String(req.body?.action_taken || 'Investigating').trim() || 'Investigating').slice(0, 80);
     const notes = String(req.body?.notes || '').trim().slice(0, 400);
     const rawChannel = String(req.body?.channel || 'UI').toUpperCase();
@@ -897,25 +1061,283 @@ async function buildExpressApp(): Promise<express.Express> {
     const user = getUserFromSessionToken(getSessionTokenFromRequest(req));
     return res.json({
       user: user
-        ? {
-            id: user.id,
-            email: user.email,
-            display_name: user.display_name,
-            provider: user.provider,
-            email_verified: user.email_verified,
-          }
-        : null,
+              ? {
+                  id: user.id,
+                  email: user.email,
+                  display_name: user.display_name,
+                  provider: user.provider,
+                  email_verified: user.email_verified,
+                  role: req.igUser?.role || 'VIEWER',
+                }
+              : null,
     });
   });
 
   app.post('/api/auth/logout', (req: Request, res: Response) => {
-      destroySession(getSessionTokenFromRequest(req));
-      const secure = process.env.NODE_ENV === 'production' || Boolean(req.secure);
-      res.clearCookie('ig_session', { httpOnly: true, sameSite: 'lax', secure, path: '/' });
-      return res.json({ ok: true });
+        destroySession(getSessionTokenFromRequest(req));
+        const secure = process.env.NODE_ENV === 'production' || Boolean(req.secure);
+        res.clearCookie('ig_session', { httpOnly: true, sameSite: 'lax', secure, path: '/' });
+        return res.json({ ok: true });
+      });
+
+    // Admin console: encrypted vault (masked reads), feature flags, audit log, status.
+    app.get('/api/admin/vault', requireAdmin, (_req: Request, res: Response) => {
+      if (!getFlag('vault_rbac')) return res.status(503).json({ error: 'vault_rbac is disabled' });
+      res.json({ entries: listVaultEntries(), count: countVaultEntries() });
     });
 
-  app.post('/api/notifications/digest', dispatchLimiter, async (req: Request, res: Response) => {
+    app.post('/api/admin/vault', requireAdmin, (req: Request, res: Response) => {
+      if (!getFlag('vault_rbac')) return res.status(503).json({ error: 'vault_rbac is disabled' });
+      try {
+        const entry = putVaultEntry({
+          service: String(req.body?.service || ''),
+          account: String(req.body?.account || ''),
+          secret: String(req.body?.secret ?? ''),
+          note: req.body?.note ? String(req.body.note) : undefined,
+        });
+        addAuditLog(req.igUser?.email || 'admin', 'vault.put', `${entry.service}:${entry.account}`, 'OK', {
+          id: entry.id,
+          hint: entry.hint,
+        });
+        res.status(201).json(entry);
+      } catch (error) {
+        addAuditLog(req.igUser?.email || 'admin', 'vault.put', String(req.body?.service || '?'), 'ERROR', {
+          message: (error as Error).message,
+        });
+        res.status(400).json({ error: (error as Error).message });
+      }
+    });
+
+    app.delete('/api/admin/vault/:id', requireAdmin, (req: Request, res: Response) => {
+      if (!getFlag('vault_rbac')) return res.status(503).json({ error: 'vault_rbac is disabled' });
+      const ok = deleteVaultEntry(String(req.params.id));
+      if (!ok) return res.status(404).json({ error: 'Vault entry not found' });
+      addAuditLog(req.igUser?.email || 'admin', 'vault.delete', String(req.params.id), 'OK', {});
+      res.json({ ok: true });
+    });
+
+    app.get('/api/admin/audit', requireAdmin, (req: Request, res: Response) => {
+      const limit = Math.min(200, Math.max(1, Number(req.query.limit) || 50));
+      res.json({ entries: listAuditLogs(limit) });
+    });
+
+    app.get('/api/admin/flags', requireAdmin, (_req: Request, res: Response) => {
+      res.json({ flags: listFlags() });
+    });
+
+    app.get('/api/admin/auxiliary-ml/status', requireAdmin, (_req: Request, res: Response) => {
+      res.json(auxiliaryModelConfig());
+    });
+
+    app.post('/api/auxiliary-ml/:model', requireAdmin, async (req: Request, res: Response) => {
+      await proxyAuxiliaryInference(req, res);
+    });
+
+    app.put('/api/admin/flags', requireAdmin, (req: Request, res: Response) => {
+      const incoming = req.body?.flags as Record<string, unknown> | undefined;
+      if (!incoming || typeof incoming !== 'object') {
+        return res.status(400).json({ error: 'flags object required' });
+      }
+      const updated: Record<string, boolean> = {};
+      try {
+        for (const [key, value] of Object.entries(incoming)) {
+          if (typeof value !== 'boolean') {
+            return res.status(400).json({ error: `flag ${key} must be a boolean` });
+          }
+          setFlag(key, value);
+          updated[key] = value;
+        }
+      } catch (error) {
+        return res.status(400).json({ error: (error as Error).message });
+      }
+      addAuditLog(req.igUser?.email || 'admin', 'flags.update', 'feature_flags', 'OK', updated);
+      res.json({ flags: listFlags() });
+    });
+
+    app.get('/api/admin/status', requireAdmin, (_req: Request, res: Response) => {
+        res.json({
+          flags: listFlags(),
+          vault_entries: countVaultEntries(),
+          pubsub: getPubSubMode(),
+          audit_tail: listAuditLogs(5),
+          uptime_seconds: Math.round(process.uptime()),
+        });
+      });
+
+      app.get('/api/admin/mesh', requireAdmin, (_req: Request, res: Response) => {
+        res.json(meshStatus());
+      });
+
+      app.post('/api/admin/mesh/simulate-cutoff', requireAdmin, async (req: Request, res: Response) => {
+                    console.log('[mesh-route] starting simulateMasterCutoff');
+                    const result = await simulateMasterCutoff();
+                    console.log('[mesh-route] result:', JSON.stringify(result));
+                    addAuditLog(
+                      req.igUser?.email || 'admin',
+                      'mesh.simulate_cutoff',
+                      'NODE-Z5-BASE',
+                      result.elected ? 'OK' : 'NO_ELECTION',
+                      result
+                    );
+                    res.json({ result, mesh: meshStatus() });
+                  });
+
+      app.post('/api/admin/mesh/flush', requireAdmin, (req: Request, res: Response) => {
+        const flushed = flushOverrides();
+        addAuditLog(req.igUser?.email || 'admin', 'mesh.flush', 'override_inbox', 'OK', flushed);
+        res.json({ flushed, remaining: flushed.remaining, mesh: meshStatus() });
+      });
+
+      app.post('/api/admin/mesh/restore-master', requireAdmin, async (req: Request, res: Response) => {
+              const result = await restoreMaster();
+        addAuditLog(req.igUser?.email || 'admin', 'mesh.restore_master', 'NODE-Z5-BASE', 'OK', result);
+        res.json({ result, mesh: meshStatus() });
+      });
+
+      app.post('/api/admin/mesh/nodes/:id/beacon', requireAdmin, (req: Request, res: Response) => {
+        const node = recordBeacon(String(req.params.id), {
+          cellular_up: req.body?.cellular_up,
+          battery_pct: req.body?.battery_pct,
+          rssi: req.body?.rssi,
+        });
+        if (!node) return res.status(404).json({ error: 'Unknown mesh node' });
+        res.json({ ok: true, node });
+              });
+
+              // Simulated 5-node multi-node twin (live view public; controls admin-only, flag-gated)
+              app.get('/api/twin/status', (_req: Request, res: Response) => {
+                res.json(getTwinStatus());
+              });
+              app.post('/api/twin/control', requireAdmin, (req: Request, res: Response) => {
+                const body = req.body && typeof req.body === 'object' ? req.body : {};
+                void handleTwinControl(body as Record<string, unknown>)
+                  .then((result) => res.json(result))
+                  .catch((e) => res.status(500).json({ error: (e as Error).message }));
+              });
+
+            app.get('/api/llm/status', requireAuth, async (_req: Request, res: Response) => {
+        res.json(await getLLMStatus());
+      });
+
+      app.get('/api/mesh/status', requireAuth, (_req: Request, res: Response) => {
+        res.json(meshStatus());
+      });
+
+      app.post('/api/mesh/beacon', (req: Request, res: Response) => {
+              const verified = verifyDeviceToken(getBearerToken(req));
+              if (!verified) return res.status(401).json({ error: 'Valid device JWT required' });
+              const node = recordBeacon(verified.sub, {
+                cellular_up: req.body?.cellular_up,
+                battery_pct: req.body?.battery_pct,
+                rssi: req.body?.rssi,
+              });
+              if (!node) return res.status(404).json({ error: 'Unknown mesh node' });
+              res.json({ ok: true, node });
+            });
+
+            app.get('/api/mesh/state', (req: Request, res: Response) => {
+              const bridgeId = normalizeBridgeId(req.query.bridge_id ? String(req.query.bridge_id) : undefined);
+              const packetLimit = Math.min(200, Math.max(10, Number(req.query.packet_limit) || 50));
+              const eventLimit = Math.min(120, Math.max(10, Number(req.query.event_limit) || 40));
+              res.json(getMeshSnapshot(bridgeId, { packetLimit, eventLimit }));
+            });
+
+            app.post('/api/mesh/base-station', ingestLimiter, (req: Request, res: Response) => {
+              try {
+                const bridgeId = normalizeBridgeId(req.body?.bridge_id ? String(req.body.bridge_id) : undefined);
+                if (typeof req.body?.online !== 'boolean') {
+                  return res.status(400).json({ ok: false, error: 'Boolean "online" field is required.' });
+                }
+                const rawCause = req.body?.cause ? String(req.body.cause).trim() : undefined;
+                if (rawCause && !VALID_FAULT_CAUSES.has(rawCause)) {
+                  return res.status(400).json({ ok: false, error: 'Invalid network fault cause.' });
+                }
+                const cause = rawCause as MeshFaultCause | undefined;
+                const detail = typeof req.body?.detail === 'string' ? req.body.detail.slice(0, 260) : undefined;
+                const immediateFlush = Boolean(req.body?.immediate_flush);
+                const user = getUserFromSessionToken(getSessionTokenFromRequest(req));
+                const actor = user?.email || 'Operator';
+
+                let snapshot = setBaseStationStatus(bridgeId, req.body.online, {
+                  cause,
+                  detail,
+                  actor,
+                  immediateFlush,
+                });
+
+                if (!req.body.online && Boolean(req.body?.emit_probe)) {
+                  const probeNodes: Array<{ nodeId: string; sensorId: string }> = [
+                    { nodeId: 'NODE-Z1', sensorId: 'SEN-01' },
+                    { nodeId: 'NODE-Z3', sensorId: 'SEN-06' },
+                    { nodeId: 'NODE-Z6', sensorId: 'SEN-09' },
+                  ];
+                  for (const p of probeNodes) {
+                    try {
+                      const sent = sendTestMeshPacket(bridgeId, p);
+                      snapshot = sent.snapshot;
+                    } catch {
+                      // Skip offline nodes
+                    }
+                  }
+                }
+
+                return res.json({ ok: true, snapshot, sync_manifest: getSyncManifest() });
+              } catch (err: any) {
+                return res.status(400).json({ ok: false, error: err?.message || 'Unable to update base station state.' });
+              }
+            });
+
+            app.post('/api/mesh/sub-master', ingestLimiter, (req: Request, res: Response) => {
+              try {
+                const bridgeId = normalizeBridgeId(req.body?.bridge_id ? String(req.body.bridge_id) : undefined);
+                const rawNode = req.body?.node_id;
+                const nodeId = rawNode === null || rawNode === undefined || rawNode === '' ? null : String(rawNode).trim().slice(0, 32);
+                const user = getUserFromSessionToken(getSessionTokenFromRequest(req));
+                const snapshot = setSubstituteMasterOverride(bridgeId, nodeId, user?.email || 'Operator');
+                return res.json({ ok: true, snapshot, sync_manifest: getSyncManifest() });
+              } catch (err: any) {
+                return res.status(400).json({ ok: false, error: err?.message || 'Unable to update substitute master.' });
+              }
+            });
+
+            app.post('/api/mesh/weather-auto', ingestLimiter, (req: Request, res: Response) => {
+              const bridgeId = normalizeBridgeId(req.body?.bridge_id ? String(req.body.bridge_id) : undefined);
+              const enabled = Boolean(req.body?.enabled);
+              const snapshot = setWeatherAutoFailover(bridgeId, enabled);
+              return res.json({ ok: true, snapshot });
+            });
+
+            app.post('/api/mesh/packet/test', ingestLimiter, (req: Request, res: Response) => {
+              try {
+                const bridgeId = normalizeBridgeId(req.body?.bridge_id ? String(req.body.bridge_id) : undefined);
+                const sensorId = req.body?.sensor_id ? String(req.body.sensor_id).trim().slice(0, 32) : undefined;
+                const nodeId = req.body?.node_id ? String(req.body.node_id).trim().slice(0, 32) : undefined;
+                const summary = req.body?.summary ? String(req.body.summary).trim().slice(0, 140) : undefined;
+                const result = sendTestMeshPacket(bridgeId, { sensorId, nodeId, summary });
+                return res.json({ ok: true, ...result });
+              } catch (err: any) {
+                return res.status(400).json({ ok: false, error: err?.message || 'Unable to emit test LoRaWAN packet.' });
+              }
+            });
+
+            app.get('/api/mesh/packet/:packetId/verify', (req: Request, res: Response) => {
+              const result = verifyStoredMeshPacket(String(req.params.packetId || ''));
+              if (!result.ok) {
+                return res.status(404).json(result);
+              }
+              return res.json(result);
+            });
+
+            // Substitute-master ingest path: device JWT + X-Epoch-Id, idempotent, priority-0 fast lane.
+      app.post('/api/telemetry/override', ingestLimiter, (req: Request, res: Response) => {
+        if (!getFlag('multi_node_failover')) return res.status(503).json({ error: 'multi_node_failover is disabled' });
+        const rawEpoch = Number(req.headers['x-epoch-id'] || 0);
+        const epochHeader = Number.isFinite(rawEpoch) && rawEpoch > 0 ? rawEpoch : null;
+        const result = handleOverride(req.body, { token: getBearerToken(req), epochHeader });
+        res.status(result.status).json(result.body);
+      });
+
+    app.post('/api/notifications/digest', dispatchLimiter, async (req: Request, res: Response) => {
     const rawSource = String(req.body?.source_mode || 'ALL');
     const sourceFilter = rawSource === 'ALL' || VALID_SOURCE_MODES.has(rawSource)
       ? (rawSource as SourceMode | 'ALL')
@@ -1201,6 +1623,7 @@ async function buildExpressApp(): Promise<express.Express> {
 
   // Initial sync of organized database & sensor files into infraguard_data/
   syncAllWorkspaceData();
+  if (isDurableDatabaseConfigured()) await persistDurableSnapshot();
 
   // Mount Vite middleware in dev, or static dist in standalone production
   const isProd = process.env.NODE_ENV === 'production';
@@ -1231,7 +1654,39 @@ const isMainModule = Boolean(
   process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)
 );
 
+function startAuxiliaryInference(): void {
+  if (process.env.INFRAGUARD_AUX_LOCAL === '0') return;
+  const serviceDir = path.resolve(process.cwd(), 'ml_service');
+  const moduleDir = path.join(serviceDir, 'ml_engine');
+  if (!existsSync(path.join(moduleDir, 'real_data_http.py'))) return;
+
+  const python = process.env.PYTHON_CMD || 'python3';
+  const port = process.env.AUXILIARY_ML_LOCAL_PORT || '8101';
+  const child = spawn(
+    python,
+    ['-m', 'ml_engine.real_data_http', '--host', '127.0.0.1', '--port', port],
+    {
+      cwd: serviceDir,
+      env: {
+        ...process.env,
+        INFRAGUARD_REAL_DATA_MODELS: '1',
+        HOST: '127.0.0.1',
+        PORT: port,
+      },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    },
+  );
+
+  child.stdout?.on('data', (chunk) => process.stdout.write(`[aux-ml] ${chunk}`));
+  child.stderr?.on('data', (chunk) => process.stderr.write(`[aux-ml] ${chunk}`));
+  child.on('exit', (code, signal) => {
+    console.warn(`[aux-ml] inference service exited code=${code} signal=${signal}`);
+  });
+  console.log(`[aux-ml] local inference service starting on 127.0.0.1:${port}`);
+}
+
 if (isMainModule && !process.env.VERCEL) {
+  startAuxiliaryInference();
   createApp()
     .then((app) => {
       const PORT = Number(process.env.PORT) || 3000;

@@ -36,11 +36,14 @@ import { deriveBridgeMetrics, getSensorAlias } from '../lib/sensorMapping';
 import { usePreferencesStore } from '../store/preferencesStore';
 import { useScenarioStore } from '../store/scenarioStore';
 import { useTwinStore } from '../store/twinStore';
+import { TwinNetworkPanel } from './TwinNetworkPanel';
 import {
   AlertKpis,
   AlertRecord,
   BridgeModel,
-  OperatorRole,
+    MeshFaultCause,
+    MeshSnapshot,
+    OperatorRole,
   ScenarioDefinition,
   SensorDefinition,
   SourceMode,
@@ -80,8 +83,13 @@ interface OverviewAndTwinViewProps {
   onEscalateNow?: (alertId: string) => Promise<void>;
   isTriggering: string | null;
   darkMode: boolean;
-  mqttConnected?: boolean;
-}
+    mqttConnected?: boolean;
+    meshSnapshot?: MeshSnapshot | null;
+    onMeshSetBaseStation?: (online: boolean, cause?: MeshFaultCause) => Promise<unknown>;
+    onMeshSetSubMaster?: (nodeId: string | null) => Promise<unknown>;
+    onMeshSendTestPacket?: (nodeId?: string) => Promise<unknown>;
+    onOpenMeshTab?: () => void;
+  }
 
 const SPEEDS = [0.25, 0.5, 1, 2, 5, 10];
 
@@ -297,7 +305,7 @@ export const OverviewAndTwinView: React.FC<OverviewAndTwinViewProps> = ({
       <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-3 sm:px-4 py-2.5 sm:py-3">
         <div className="flex flex-wrap items-center gap-2 min-w-0 max-w-full">
           <div className="flex items-center gap-1 rounded-lg bg-slate-100 dark:bg-slate-800 p-1 overflow-x-auto max-w-full">
-            {(['ALL', 'HARDWARE_MQTT', 'SIMULATION', 'DEMO'] as const).map((m) => (
+            {(['ALL', 'HARDWARE_MQTT', 'CALIBRATED_SYNTH', 'SIMULATION', 'DEMO'] as const).map((m) => (
               <button
                 key={m}
                 type="button"
@@ -640,8 +648,13 @@ export const OverviewAndTwinView: React.FC<OverviewAndTwinViewProps> = ({
         </div>
       )}
 
-      {/* Overview 4 Live Time-Series Graphs with Sample Counters */}
-      {mode === 'overview' && (
+      {/* Simulated Twin Network (read-only on Overview; full controls in Admin console) */}
+            {mode === 'overview' && (
+              <TwinNetworkPanel onNotify={() => {}} admin={false} />
+            )}
+
+            {/* Overview 4 Live Time-Series Graphs with Sample Counters */}
+            {mode === 'overview' && (
         <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
           {overviewCharts.map((ch) => (
             <div

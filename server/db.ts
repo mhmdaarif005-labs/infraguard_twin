@@ -2,6 +2,7 @@ import Database from 'better-sqlite3';
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
+import { Pool, type PoolClient } from 'pg';
 import type {
   AckChannel,
   AcknowledgmentRecord,
@@ -39,7 +40,40 @@ if (!fs.existsSync(DATA_DIR)) {
 }
 
 export const DB_PATH = path.join(DATA_DIR, 'infraguard.db');
-const db = new Database(DB_PATH);
+
+// A committed/runtime SQLite file can be malformed (corrupt main file, stale WAL,
+// or a partial upload). Never let that crash the service at startup: move the
+// bad file aside and let SQLite create a fresh database, which the app seeds.
+function recoverCorruptDatabase(): void {
+  if (!fs.existsSync(DB_PATH)) return;
+
+  let healthy = false;
+  try {
+    const probe = new Database(DB_PATH, { readonly: true });
+    const check = probe.pragma('integrity_check', { simple: true }) as unknown;
+    probe.close();
+    healthy = check === 'ok';
+  } catch {
+    healthy = false;
+  }
+  if (healthy) return;
+
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+  for (const suffix of ['', '-wal', '-shm']) {
+    const p = `${DB_PATH}${suffix}`;
+    if (!fs.existsSync(p)) continue;
+    try {
+      fs.renameSync(p, `${p}.corrupt-${stamp}`);
+    } catch {
+      try { fs.unlinkSync(p); } catch { /* ignore */ }
+    }
+  }
+  console.warn('[db] corrupt SQLite detected; moved aside and starting a fresh database');
+}
+
+recoverCorruptDatabase();
+
+export const db = new Database(DB_PATH);
 
 try {
   db.pragma('journal_mode = WAL');
@@ -48,11 +82,188 @@ try {
 }
 db.pragma('foreign_keys = ON');
 
+// ============================================================================
+
+// PostgreSQL (Neon) read/write store — optional, enabled when DATABASE_URL is set
+// Provides pooled Postgres access for telemetry_readings & alerts with SQLite fallback.
+export const DATABASE_URL = process.env.DATABASE_URL?.trim();
+let pgPool: Pool | null = null;
+
+export function getPgPool(): Pool | null {
+  if (pgPool) return pgPool;
+  if (!DATABASE_URL) return null;
+  try {
+    pgPool = new Pool({
+          connectionString: DATABASE_URL,
+          max: 5,
+          idleTimeoutMillis: 30_000,
+          connectionTimeoutMillis: 10_000,
+          // Neon pooler: allow more connections for dual-write + reads under load
+        });
+    pgPool.on('error', (err) => console.warn('[pg] idle client error', err.message));
+    return pgPool;
+  } catch (err) {
+    console.warn('[pg] failed to create pool:', (err as Error).message);
+    return null;
+  }
+}
+
+const PG_TELEMETRY_DDL = `
+  CREATE TABLE IF NOT EXISTS telemetry_readings (
+    id SERIAL PRIMARY KEY,
+    timestamp TEXT NOT NULL,
+    source_mode TEXT NOT NULL,
+    bridge_id TEXT NOT NULL,
+    zone_id TEXT NOT NULL,
+    sensor_id TEXT NOT NULL,
+    metric_name TEXT NOT NULL,
+    raw_value REAL NOT NULL,
+    calibrated_value REAL NOT NULL,
+    unit TEXT NOT NULL,
+    health_score REAL NOT NULL,
+    status TEXT NOT NULL,
+    is_simulated INTEGER NOT NULL DEFAULT 0
+  );
+  CREATE INDEX IF NOT EXISTS idx_telemetry_bridge_sensor_ts_pg
+    ON telemetry_readings(bridge_id, source_mode, sensor_id, timestamp);
+  CREATE INDEX IF NOT EXISTS idx_telemetry_ts_pg
+    ON telemetry_readings(timestamp DESC, source_mode);
+`;
+
+const PG_ALERTS_DDL = `
+  CREATE TABLE IF NOT EXISTS alerts (
+    alert_id TEXT PRIMARY KEY,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    source_mode TEXT NOT NULL,
+    bridge_id TEXT NOT NULL,
+    zone_id TEXT NOT NULL,
+    sensor_id TEXT NOT NULL,
+    severity TEXT NOT NULL,
+    cause TEXT NOT NULL,
+    value_display TEXT NOT NULL,
+    threshold_display TEXT NOT NULL,
+    health_score REAL NOT NULL,
+    status TEXT NOT NULL,
+    dedupe_key TEXT NOT NULL,
+    occurrence_count INTEGER NOT NULL DEFAULT 1,
+    root_cause TEXT NOT NULL,
+    contributing_factors_json TEXT NOT NULL DEFAULT '[]',
+    recommended_actions_json TEXT NOT NULL DEFAULT '[]',
+    enrichment_source TEXT NOT NULL DEFAULT 'DETERMINISTIC',
+    escalation_due_at TEXT NOT NULL,
+    escalated_at TEXT
+  );
+  CREATE INDEX IF NOT EXISTS idx_alerts_dedupe_pg ON alerts(dedupe_key, severity, status);
+  CREATE INDEX IF NOT EXISTS idx_alerts_status_pg ON alerts(status, created_at DESC);
+`;
+
+export async function initPgSchema(): Promise<void> {
+  const pool = getPgPool();
+  if (!pool) return;
+  try {
+    await pool.query(PG_TELEMETRY_DDL);
+    await pool.query(PG_ALERTS_DDL);
+    console.log('[pg] schema initialized (telemetry_readings, alerts)');
+  } catch (err) {
+    console.warn('[pg] schema init failed:', (err as Error).message);
+  }
+}
+
+export async function pgInsertTelemetryReading(r: {
+  timestamp: string; source_mode: string; bridge_id: string; zone_id: string;
+  sensor_id: string; metric_name: string; raw_value: number; calibrated_value: number;
+  unit: string; health_score: number; status: string; is_simulated?: number;
+}): Promise<void> {
+  const pool = getPgPool();
+  if (!pool) return;
+  await pool.query(
+    `INSERT INTO telemetry_readings
+       (timestamp, source_mode, bridge_id, zone_id, sensor_id, metric_name,
+        raw_value, calibrated_value, unit, health_score, status, is_simulated)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
+    [r.timestamp, r.source_mode, r.bridge_id, r.zone_id, r.sensor_id, r.metric_name,
+     r.raw_value, r.calibrated_value, r.unit, r.health_score, r.status, r.is_simulated ?? 0]
+  );
+}
+
+export async function pgGetLatestReadingsBySensor(
+  sourceMode?: string, bridgeId?: string
+): Promise<Array<{ timestamp: string; source_mode: string; bridge_id: string;
+  zone_id: string; sensor_id: string; metric_name: string; raw_value: number;
+  calibrated_value: number; unit: string; health_score: number; status: string;
+  is_simulated: number }>> {
+  const pool = getPgPool();
+  if (!pool) return [];
+  const conditions: string[] = [];
+  const params: any[] = [];
+  if (sourceMode && sourceMode !== 'ALL') { conditions.push(`source_mode = $${params.length + 1}`); params.push(sourceMode); }
+  if (bridgeId) { conditions.push(`bridge_id = $${params.length + 1}`); params.push(bridgeId); }
+  const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
+  const res = await pool.query(
+    `SELECT DISTINCT ON (sensor_id) timestamp, source_mode, bridge_id, zone_id, sensor_id,
+            metric_name, raw_value, calibrated_value, unit, health_score, status, is_simulated
+     FROM telemetry_readings ${where}
+     ORDER BY sensor_id, id DESC`,
+    params
+  );
+  return res.rows;
+}
+
+export async function pgGetTelemetryHistory(
+  limit = 180, sourceMode?: string, sensorId?: string, bridgeId?: string
+): Promise<Array<{ timestamp: string; source_mode: string; bridge_id: string;
+  zone_id: string; sensor_id: string; metric_name: string; raw_value: number;
+  calibrated_value: number; unit: string; health_score: number; status: string;
+  is_simulated: number }>> {
+  const pool = getPgPool();
+  if (!pool) return [];
+  const conditions: string[] = [];
+  const params: any[] = [];
+  if (sourceMode && sourceMode !== 'ALL') { conditions.push(`source_mode = $${params.length + 1}`); params.push(sourceMode); }
+  if (sensorId) { conditions.push(`sensor_id = $${params.length + 1}`); params.push(sensorId); }
+  if (bridgeId) { conditions.push(`bridge_id = $${params.length + 1}`); params.push(bridgeId); }
+  const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
+  params.push(limit);
+  const res = await pool.query(
+    `SELECT timestamp, source_mode, bridge_id, zone_id, sensor_id, metric_name,
+            raw_value, calibrated_value, unit, health_score, status, is_simulated
+     FROM telemetry_readings ${where}
+     ORDER BY id DESC LIMIT $${params.length}`,
+    params
+  );
+  return res.rows;
+}
+
+export async function pgInsertAlert(a: {
+  alert_id: string; created_at: string; updated_at: string; source_mode: string;
+  bridge_id: string; zone_id: string; sensor_id: string; severity: string;
+  cause: string; value_display: string; threshold_display: string;
+  health_score: number; status: string; dedupe_key: string; occurrence_count: number;
+  root_cause: string; contributing_factors: string[]; recommended_actions: string[];
+  enrichment_source: string; escalation_due_at: string; escalated_at: string | null;
+}): Promise<void> {
+  const pool = getPgPool();
+  if (!pool) return;
+  await pool.query(
+    `INSERT INTO alerts
+       (alert_id, created_at, updated_at, source_mode, bridge_id, zone_id, sensor_id,
+        severity, cause, value_display, threshold_display, health_score, status,
+        dedupe_key, occurrence_count, root_cause, contributing_factors_json,
+        recommended_actions_json, enrichment_source, escalation_due_at, escalated_at)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21)`,
+    [a.alert_id, a.created_at, a.updated_at, a.source_mode, a.bridge_id, a.zone_id, a.sensor_id,
+     a.severity, a.cause, a.value_display, a.threshold_display, a.health_score, a.status,
+     a.dedupe_key, a.occurrence_count, a.root_cause, JSON.stringify(a.contributing_factors),
+     JSON.stringify(a.recommended_actions), a.enrichment_source, a.escalation_due_at, a.escalated_at]
+  );
+}
+
 db.exec(`
   CREATE TABLE IF NOT EXISTS telemetry_readings (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     timestamp TEXT NOT NULL,
-    source_mode TEXT NOT NULL CHECK (source_mode IN ('HARDWARE_MQTT', 'SIMULATION', 'DEMO')),
+    source_mode TEXT NOT NULL CHECK (source_mode IN ('HARDWARE_MQTT', 'CALIBRATED_SYNTH', 'SIMULATION', 'DEMO')),
     bridge_id TEXT NOT NULL,
     zone_id TEXT NOT NULL,
     sensor_id TEXT NOT NULL,
@@ -71,7 +282,7 @@ db.exec(`
     alert_id TEXT PRIMARY KEY,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
-    source_mode TEXT NOT NULL CHECK (source_mode IN ('HARDWARE_MQTT', 'SIMULATION', 'DEMO')),
+    source_mode TEXT NOT NULL CHECK (source_mode IN ('HARDWARE_MQTT', 'CALIBRATED_SYNTH', 'SIMULATION', 'DEMO')),
     bridge_id TEXT NOT NULL,
     zone_id TEXT NOT NULL,
     sensor_id TEXT NOT NULL,
@@ -220,6 +431,76 @@ db.exec(`
 `);
 
 // Migrate existing vehicle_routing_rules CHECK constraint if created before MAINTENANCE_LOCK was added
+// Extend the legacy SQLite CHECK constraints additively for calibrated model data.
+function ensureCalibratedSynthSchema(): void {
+  const telemetrySql = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'telemetry_readings'").get() as { sql?: string } | undefined;
+  const telemetryColumns = db.prepare('PRAGMA table_info(telemetry_readings)').all() as { name: string }[];
+  const telemetryNeedsRebuild = Boolean(telemetrySql?.sql && !telemetrySql.sql.includes('CALIBRATED_SYNTH'));
+  const addSimulationMarker = !telemetryColumns.some((column) => column.name === 'is_simulated');
+  if (!telemetryNeedsRebuild && !addSimulationMarker) return;
+  db.pragma('foreign_keys = OFF');
+  try {
+    db.transaction(() => {
+      if (telemetryNeedsRebuild) {
+        db.exec(`
+          CREATE TABLE telemetry_readings_new (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            timestamp TEXT NOT NULL,
+            source_mode TEXT NOT NULL CHECK (source_mode IN ('HARDWARE_MQTT', 'CALIBRATED_SYNTH', 'SIMULATION', 'DEMO')),
+            bridge_id TEXT NOT NULL,
+            zone_id TEXT NOT NULL,
+            sensor_id TEXT NOT NULL,
+            metric_name TEXT NOT NULL,
+            raw_value REAL NOT NULL,
+            calibrated_value REAL NOT NULL,
+            unit TEXT NOT NULL,
+            health_score REAL NOT NULL,
+            status TEXT NOT NULL CHECK (status IN ('NORMAL', 'WARNING', 'CRITICAL', 'STALE')),
+            is_simulated INTEGER NOT NULL DEFAULT 0
+          );
+          INSERT INTO telemetry_readings_new (id, timestamp, source_mode, bridge_id, zone_id, sensor_id, metric_name, raw_value, calibrated_value, unit, health_score, status)
+          SELECT id, timestamp, source_mode, bridge_id, zone_id, sensor_id, metric_name, raw_value, calibrated_value, unit, health_score, status FROM telemetry_readings;
+          DROP TABLE telemetry_readings;
+          ALTER TABLE telemetry_readings_new RENAME TO telemetry_readings;
+          CREATE INDEX IF NOT EXISTS idx_telemetry_ts ON telemetry_readings (timestamp DESC, source_mode);
+          CREATE INDEX IF NOT EXISTS idx_telemetry_sensor ON telemetry_readings (sensor_id, timestamp DESC);
+        `);
+      } else if (addSimulationMarker) {
+        db.exec('ALTER TABLE telemetry_readings ADD COLUMN is_simulated INTEGER NOT NULL DEFAULT 0');
+      }
+      const alertsSql = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'alerts'").get() as { sql?: string } | undefined;
+      if (alertsSql?.sql && !alertsSql.sql.includes('CALIBRATED_SYNTH')) {
+        db.exec(`
+          CREATE TABLE alerts_new AS SELECT * FROM alerts WHERE 0;
+          DROP TABLE alerts_new;
+        `);
+        db.exec(`
+          CREATE TABLE alerts_new (
+            alert_id TEXT PRIMARY KEY, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+            source_mode TEXT NOT NULL CHECK (source_mode IN ('HARDWARE_MQTT', 'CALIBRATED_SYNTH', 'SIMULATION', 'DEMO')),
+            bridge_id TEXT NOT NULL, zone_id TEXT NOT NULL, sensor_id TEXT NOT NULL,
+            severity TEXT NOT NULL CHECK (severity IN ('CRITICAL', 'WARNING', 'INFO')),
+            cause TEXT NOT NULL, value_display TEXT NOT NULL, threshold_display TEXT NOT NULL,
+            health_score REAL NOT NULL, status TEXT NOT NULL CHECK (status IN ('UNACKNOWLEDGED', 'ACKNOWLEDGED', 'ESCALATED')),
+            dedupe_key TEXT NOT NULL, occurrence_count INTEGER NOT NULL DEFAULT 1, root_cause TEXT NOT NULL,
+            contributing_factors_json TEXT NOT NULL, recommended_actions_json TEXT NOT NULL,
+            enrichment_source TEXT NOT NULL DEFAULT 'DETERMINISTIC', escalation_due_at TEXT NOT NULL, escalated_at TEXT
+          );
+          INSERT INTO alerts_new SELECT * FROM alerts;
+          DROP TABLE alerts;
+          ALTER TABLE alerts_new RENAME TO alerts;
+          CREATE INDEX IF NOT EXISTS idx_alerts_dedupe ON alerts (dedupe_key, severity, status);
+          CREATE INDEX IF NOT EXISTS idx_alerts_status ON alerts (status, created_at DESC);
+        `);
+      }
+    })();
+  } finally {
+    db.pragma('foreign_keys = ON');
+  }
+}
+
+ensureCalibratedSynthSchema();
+
 const vrrDdl = db
   .prepare(`SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'vehicle_routing_rules'`)
   .get() as { sql?: string } | undefined;
@@ -621,8 +902,8 @@ export function getRoutingSettings(): RoutingSettings {
     dedupe_cooldown_sec: Number(row.dedupe_cooldown_sec) || 300,
     sla_critical_minutes: Number(row.sla_critical_minutes) || 15,
     sla_warning_minutes: Number(row.sla_warning_minutes) || 60,
-    mqtt_broker_url: row.mqtt_broker_url || '',
-    mqtt_topic: row.mqtt_topic || 'infraguard/sensors',
+    mqtt_broker_url: row.mqtt_broker_url || process.env.MQTT_BROKER_URL?.trim() || '',
+    mqtt_topic: row.mqtt_topic || process.env.MQTT_TOPIC?.trim() || 'infraguard/sensors',
     mqtt_connected: false,
     rain_adc_inverted: Boolean(row.rain_adc_inverted),
   };
@@ -863,8 +1144,20 @@ export function upsertGoogleUser(profile: GoogleProfile): GoogleUserRecord {
   }
 
   export function deleteEmailSession(tokenHash: string): void {
-    db.prepare('DELETE FROM email_sessions WHERE token_hash = ?').run(tokenHash);
-  }
+      db.prepare('DELETE FROM email_sessions WHERE token_hash = ?').run(tokenHash);
+    }
+
+    export function countActiveEmailSessions(): number {
+      const row = db
+        .prepare('SELECT COUNT(*) AS count FROM email_sessions WHERE expires_at > ?')
+        .get(new Date().toISOString()) as { count: number } | undefined;
+      return row?.count ?? 0;
+    }
+
+    export function revokeAllEmailSessions(): number {
+      const info = db.prepare('DELETE FROM email_sessions').run();
+      return info.changes;
+    }
 
   export function updateRoutingSettings(patch: Partial<RoutingSettings>): RoutingSettings {
   const current = getRoutingSettings();
@@ -913,6 +1206,27 @@ export function upsertGoogleUser(profile: GoogleProfile): GoogleUserRecord {
   return getRoutingSettings();
 }
 
+// Neon pooler connections can flap (idle drops / transient timeouts). Retry the
+// Postgres dual-write with exponential backoff so a transient failure never loses
+// a reading — the SQLite write is already durable and is the source of truth.
+async function withPgRetry<T>(label: string, fn: () => Promise<T>, attempts = 4): Promise<T | null> {
+  let lastErr: unknown;
+  for (let i = 0; i < attempts; i++) {
+    try {
+      return await fn();
+    } catch (err) {
+      lastErr = err;
+      if (i < attempts - 1) {
+        const backoff = 100 * Math.pow(2, i); // 100, 200, 400ms
+        console.warn(`[pg] ${label} attempt ${i + 1}/${attempts} failed, retrying in ${backoff}ms:`, (err as Error).message);
+        await new Promise((r) => setTimeout(r, backoff));
+      }
+    }
+  }
+  console.warn(`[pg] ${label} FAILED after ${attempts} attempts:`, (lastErr as Error).message);
+  return null;
+}
+
 export function insertTelemetryReading(reading: Omit<TelemetryReading, 'id'>): TelemetryReading {
   const info = db
     .prepare(`
@@ -934,6 +1248,26 @@ export function insertTelemetryReading(reading: Omit<TelemetryReading, 'id'>): T
       reading.health_score,
       reading.status
     );
+
+// Dual-write: also persist to Postgres (Neon) when configured — fire and forget
+  // (never block the SQLite write path), with exponential-backoff retries so a
+  // transient Neon pooler timeout cannot lose a reading.
+  void withPgRetry('dual-write telemetry', () =>
+    pgInsertTelemetryReading({
+      timestamp: reading.timestamp,
+      source_mode: reading.source_mode,
+      bridge_id: reading.bridge_id,
+      zone_id: reading.zone_id,
+      sensor_id: reading.sensor_id,
+      metric_name: reading.metric_name,
+      raw_value: reading.raw_value,
+      calibrated_value: reading.calibrated_value,
+      unit: reading.unit,
+      health_score: reading.health_score,
+      status: reading.status,
+      is_simulated: 0,
+    })
+  );
 
   return { id: Number(info.lastInsertRowid), ...reading };
 }
@@ -1086,6 +1420,34 @@ export function insertAlert(alert: AlertRecord): AlertRecord {
     alert.escalation_due_at,
     alert.escalated_at
   );
+
+  // Dual-write: also persist alert to Postgres (Neon) when configured.
+    void withPgRetry('dual-write alert', () =>
+      pgInsertAlert({
+        alert_id: alert.alert_id,
+        created_at: alert.created_at,
+        updated_at: alert.updated_at,
+        source_mode: alert.source_mode,
+        bridge_id: alert.bridge_id,
+        zone_id: alert.zone_id,
+        sensor_id: alert.sensor_id,
+        severity: alert.severity,
+        cause: alert.cause,
+        value_display: alert.value_display,
+        threshold_display: alert.threshold_display,
+        health_score: alert.health_score,
+        status: alert.status,
+        dedupe_key: alert.dedupe_key,
+        occurrence_count: alert.occurrence_count,
+        root_cause: alert.root_cause,
+        contributing_factors: alert.contributing_factors,
+        recommended_actions: alert.recommended_actions,
+        enrichment_source: alert.enrichment_source,
+        escalation_due_at: alert.escalation_due_at,
+        escalated_at: alert.escalated_at,
+      })
+    );
+
   return alert;
 }
 

@@ -1,5 +1,4 @@
 import React, { useEffect, useRef, useState } from 'react';
-import type { User } from '../lib/gmailAuth';
 import {
   Activity,
   Box,
@@ -27,25 +26,31 @@ interface SettingsViewProps {
   settings: RoutingSettings;
   onSaveSettings: (patch: Partial<RoutingSettings>) => Promise<void>;
   onResetDemo: () => Promise<void>;
-  gmailUser: User | null;
-  gmailTokenActive: boolean;
-  gmailDbUser: GoogleUserRecord | null;
-  gmailDbError: string | null;
-  gmailDbSaving: boolean;
-  onSignInGmail: (fullAccess?: boolean) => Promise<{ token?: string | null; error?: string } | void>;
-  onSignOutGmail: () => Promise<void>;
+  gmailUser: EmailSessionUser | null;
+    gmailTokenActive: boolean;
+    gmailDbUser?: GoogleUserRecord | null;
+    gmailDbError?: string | null;
+    gmailDbSaving?: boolean;
+    onSignInGmail: (fullAccess?: boolean) => Promise<{ token?: string | null; error?: string } | void>;
+      onSignOutGmail: () => Promise<void>;
   onSendRealtimeEmail: (alertId?: string, recipientOverride?: string) => Promise<void>;
-  gmailAuthError: string | null;
-  onNotify?: (msg: string) => void;
+    gmailAuthError: string | null;
+    onNotify?: (msg: string) => void;
+    emailNotice: string | null;
+    emailDispatchReady: boolean;
+    initialSubTab?: string;
+      initialSubTabKey?: number;
+    onEmailSessionChange: (user: EmailSessionUser | null) => void;
+    onMailerStatusChange: (smtpReady: boolean, demoSend: boolean) => void;
   }
 
-  type EmailSessionUser = {
-    id: string;
-    email: string;
-    display_name: string | null;
-    provider: string;
-    email_verified: boolean;
-  };
+  export type EmailSessionUser = {
+      id: string;
+      email: string;
+      display_name: string | null;
+      provider: string;
+      email_verified: boolean;
+    };
 
   type SettingsTab = 'simulation' | 'rendering' | 'telemetry' | 'connections' | 'interface';
 

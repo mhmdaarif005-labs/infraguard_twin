@@ -6,3 +6,18 @@ coverage/
 *.log
 .env*
 !.env.example
+
+ml_service/**/__pycache__/
+
+# Local migration artifacts (contain production data; never commit)
+/data/infraguard_migrated_backup.db
+/data/infraguard_migrated_backup.json
+/data/infraguard_new.db
+/data/infraguard.db
+/data/infraguard.db-wal
+/data/infraguard.db-shm
+__pycache__/
+*.pyc
+.pytest_cache/
+infraguard_data/*.db
+infraguard_data/*.db-*

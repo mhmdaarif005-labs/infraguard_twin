@@ -22,6 +22,7 @@ import {
   SENSOR_REGISTRY,
   } from './config.ts';
   import { isSharedMailerConfigured, sendSharedMailerMessage } from './mailer.ts';
+import { publishEvent, setLocalSink } from './platform/pubsub.ts';
 import {
   acknowledgeAlertInDb,
   findActiveDedupeAlert,
@@ -99,7 +100,7 @@ export function getSseClientCount(): number {
   return sseClients.size;
 }
 
-export function broadcastSse(event: string, data: unknown) {
+function writeToSseClients(event: string, data: unknown): void {
   for (const client of sseClients) {
     try {
       client(event, data);
@@ -109,24 +110,39 @@ export function broadcastSse(event: string, data: unknown) {
   }
 }
 
+export function initSsePubSub(): void {
+  setLocalSink(writeToSseClients);
+}
+
+export function broadcastSse(event: string, data: unknown) {
+  publishEvent(event, data);
+}
+
+function isBlockedIpHost(hostname: string): boolean {
+  const host = hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  if (host === 'localhost' || host === '0.0.0.0') return true;
+  if (host.includes(':')) {
+    if (host === '::1' || host === '::') return true;
+    if (host === '::ffff:127.0.0.1' || host === '::ffff:7f00:1') return true;
+    const first = Number.parseInt(host.split(':')[0] || '0', 16);
+    if (Number.isFinite(first) && first >= 0xfe80 && first <= 0xfebf) return true;
+    if (Number.isFinite(first) && first >= 0xfc00 && first <= 0xfdff) return true;
+    return false;
+  }
+  return (
+    host === '127.0.0.1' ||
+    host.startsWith('169.254.') ||
+    host.startsWith('10.') ||
+    host.startsWith('192.168.') ||
+    /^172\.(1[6-9]|2\d|3[0-1])\./.test(host)
+  );
+}
+
 export function isValidOutboundWebhookUrl(rawUrl: string): boolean {
   try {
     const parsed = new URL(rawUrl);
     if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return false;
-    const host = parsed.hostname.toLowerCase();
-    if (
-      host === 'localhost' ||
-      host === '127.0.0.1' ||
-      host === '::1' ||
-      host === '0.0.0.0' ||
-      host.startsWith('169.254.') ||
-      host.startsWith('10.') ||
-      host.startsWith('192.168.') ||
-      /^172\.(1[6-9]|2\d|3[0-1])\./.test(host)
-    ) {
-      return false;
-    }
-    return true;
+    return !isBlockedIpHost(parsed.hostname);
   } catch {
     return false;
   }
@@ -1528,6 +1544,23 @@ export async function runIngestionPipeline(input: IngestInput): Promise<{
     vehicle_routing: vehicleRouting,
     sync_manifest: syncManifest,
   };
+}
+
+const RETRY_BACKOFF_MS = [30_000, 30_000, 120_000, 600_000, 1_800_000] as const;
+
+export function getRetryBackoffMs(attempt: number): number {
+  const index = Math.max(0, Math.min(Math.trunc(attempt), RETRY_BACKOFF_MS.length - 1));
+  return RETRY_BACKOFF_MS[index];
+}
+
+export function isQueuedRetryReady(
+  queuedAt: string,
+  retryCount: number,
+  now: number = Date.now()
+): boolean {
+  const started = Date.parse(queuedAt);
+  if (Number.isNaN(started)) return true;
+  return now - started >= getRetryBackoffMs(retryCount);
 }
 
 export async function runEscalationAndRetrySweep(): Promise<{

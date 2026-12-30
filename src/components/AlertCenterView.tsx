@@ -44,10 +44,11 @@ interface AlertCenterViewProps {
   onSendRealtimeEmail: (alertId?: string, recipientOverride?: string) => Promise<void>;
   onSignInGmail: () => Promise<void>;
   primaryRecipient: string;
-  gmailConnected: boolean;
-  gmailAuthError?: string | null;
-  onClearMailError?: () => void;
-}
+    gmailConnected: boolean;
+    emailDispatchReady: boolean;
+    gmailAuthError?: string | null;
+    onClearMailError?: () => void;
+  }
 
 const ACTION_OPTIONS = [
   'Investigating',
