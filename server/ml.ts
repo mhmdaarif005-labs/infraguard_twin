@@ -104,23 +104,23 @@ export function startMlService(): Promise<boolean> {
   })();
 
   return mlReadyPromise;
-  }
+}
 
-  function resetMlServiceForRetry(): void {
-    if (mlChild) {
-      try { mlChild.kill('SIGTERM'); } catch { /* ignore */ }
-      mlChild = null;
-    }
-    mlReady = false;
-    mlReadyPromise = null;
+function resetMlServiceForRetry(): void {
+  if (mlChild) {
+    try { mlChild.kill('SIGTERM'); } catch { /* ignore */ }
+    mlChild = null;
   }
+  mlReady = false;
+  mlReadyPromise = null;
+}
 
-  /**
-   * Start the ONNX window service automatically with the web server and keep it
-   * alive. The site can boot before inference is ready; this supervisor retries
-   * until the service answers /health, and restarts it if the child exits.
-   */
-  export async function startMlSupervisor(): Promise<void> {
+/**
+ * Start the ONNX window service automatically with the web server and keep it
+ * alive. The site can boot before inference is ready; this supervisor retries
+ * until the service answers /health, and restarts it if the child exits.
+ */
+export async function startMlSupervisor(): Promise<void> {
     if (process.env.ML_SERVICE_DISABLED === '1') return;
     if (mlSupervisorRunning) return;
     mlSupervisorRunning = true;

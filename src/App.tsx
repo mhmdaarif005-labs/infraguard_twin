@@ -777,6 +777,14 @@ export default function App() {
     }
   }, [selectedBridgeId]);
 
+  useEffect(() => {
+    void handleRefreshMesh();
+    const timer = window.setInterval(() => {
+      void handleRefreshMesh();
+    }, 3000);
+    return () => window.clearInterval(timer);
+  }, [handleRefreshMesh]);
+
   const handleMeshSetBaseStation = async (online: boolean, cause: MeshFaultCause = 'BASE_POWER_LOSS') => {
     setMeshBusy(true);
     try {

@@ -129,6 +129,7 @@ import {
       setSubstituteMasterOverride,
       setWeatherAutoFailover,
       sendTestMeshPacket,
+      setMeshBroadcastCallback,
       VALID_FAULT_CAUSES,
       verifyStoredMeshPacket,
     } from './server/meshNetwork.ts';
@@ -319,6 +320,9 @@ async function buildExpressApp(): Promise<express.Express> {
     });
   });
 
+  // Forward mesh events to all /api/stream clients (SSE).
+  setMeshBroadcastCallback((event, data) => broadcastSse(event, data));
+
   // Bootstrap snapshot
   app.get('/api/bootstrap', (req: Request, res: Response) => {
     const rawSource = String(req.query.source_mode || 'ALL');
@@ -347,6 +351,7 @@ async function buildExpressApp(): Promise<express.Express> {
       mqtt_status: mqttStatus,
       vehicle_routing: getVehicleRoutingState(activeBridgeId),
       all_vehicle_routing: listAllVehicleRoutingStates(),
+      mesh: getMeshSnapshot(activeBridgeId, { packetLimit: 50, eventLimit: 40 }),
       sync_manifest: getSyncManifest(),
     });
   });
