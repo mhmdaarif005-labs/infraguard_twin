@@ -27,7 +27,8 @@ export interface MailerStatus {
 
 function readSharedMailerConfig(): SharedMailerConfig | null {
   const host = (process.env.SMTP_HOST || 'smtp.gmail.com').trim();
-  const port = Number.parseInt(process.env.SMTP_PORT || (host.includes('smtp.gmail.com') ? '465' : '587'), 10);
+  // Same method as the WindSense project: Gmail on 587 with STARTTLS.
+  const port = Number.parseInt(process.env.SMTP_PORT || '587', 10);
   const user = (process.env.SMTP_USER || '').trim();
   const pass = process.env.SMTP_PASS || '';
   const from = (process.env.MAIL_FROM || user).trim();
