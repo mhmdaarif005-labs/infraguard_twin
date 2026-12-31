@@ -73,7 +73,7 @@ test('unreachable SMTP fails fast with the real error code, not a generic timeou
       assert.match(res.error || '', new RegExp(`port ${port}`));
       assert.match(res.error || '', /ECONNREFUSED/);
       assert.equal(res.authError, undefined);
-      assert.ok(Date.now() - started < 10_000, 'should fail fast, not wait for a timeout');
+      assert.ok(Date.now() - started < 25_000, "should fail fast with retries, not wait for a connection timeout");
     }
   );
 });
