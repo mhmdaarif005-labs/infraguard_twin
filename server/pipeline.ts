@@ -16,6 +16,7 @@ import type {
   VehicleRoutingState,
 } from '../src/types/infraguard.ts';
 import { DEFAULT_GMAIL_RECIPIENT } from './defaults.ts';
+import { buildIncidentAttachment, buildMultipartRaw, validateAttachments, type MailAttachment } from './attachments.ts';
 import {
   BRIDGE_MODELS,
   getDeterministicPlaybook,
@@ -555,7 +556,8 @@ async function sendGmailViaApi(
   to: string,
   subject: string,
   htmlBody: string,
-  textBody: string
+  textBody: string,
+  attachments: MailAttachment[] = []
 ): Promise<{ ok: boolean; error?: string; authError?: boolean }> {
   const safeTo = sanitizeHeaderValue(to);
   if (!safeTo || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(safeTo)) {
@@ -564,7 +566,20 @@ async function sendGmailViaApi(
   const safeSubject = sanitizeHeaderValue(subject);
   const boundary = `infraguard_${Date.now()}`;
   const encodedSubject = `=?UTF-8?B?${Buffer.from(safeSubject, 'utf-8').toString('base64')}?=`;
-  const rawEmail = [
+  const attachmentCheck = validateAttachments(attachments);
+  if (!attachmentCheck.ok) {
+    return { ok: false, error: attachmentCheck.error };
+  }
+  const rawEmail = attachmentCheck.items.length
+    ? buildMultipartRaw({
+        to: safeTo,
+        encodedSubject,
+        textBody,
+        htmlBody,
+        attachments: attachmentCheck.items,
+        boundary,
+      })
+    : [
     `To: ${safeTo}`,
     `Subject: ${encodedSubject}`,
     `MIME-Version: 1.0`,
@@ -618,6 +633,7 @@ async function sendGmailViaApi(
     html: string;
     text: string;
     gmailAccessToken?: string | null;
+    attachments?: MailAttachment[];
   }
 
   interface SendNotificationEmailResult {
@@ -637,6 +653,7 @@ async function sendGmailViaApi(
         subject: options.subject,
         html: options.html,
         text: options.text,
+        attachments: options.attachments,
       });
       return { ...result, transport: 'smtp' };
     }
@@ -647,7 +664,8 @@ async function sendGmailViaApi(
         options.to,
         options.subject,
         options.html,
-        options.text
+        options.text,
+        options.attachments || []
       );
       return { ...result, transport: 'gmail' };
     }
@@ -737,6 +755,8 @@ export async function dispatchAlertNotifications(
             html: card.html,
             text: card.text,
             gmailAccessToken: options?.gmailAccessToken,
+            // Critical alarms carry the incident record. Digests and OTP never do.
+            attachments: [buildIncidentAttachment(alert as unknown as Record<string, any>)],
           });
           const log = insertNotificationLog({
             delivery_id: deliveryId,
