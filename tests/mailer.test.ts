@@ -1,0 +1,79 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createServer } from 'node:net';
+import {
+  smtpAttemptPlan,
+  isNetworkSmtpError,
+  sendSharedMailerMessage,
+} from '../server/mailer.ts';
+
+test('Gmail falls back between 465 and 587; other hosts do not', () => {
+  assert.deepEqual(smtpAttemptPlan({ host: 'smtp.gmail.com', port: 465, secure: true }), [
+    { port: 465, secure: true },
+    { port: 587, secure: false },
+  ]);
+  assert.deepEqual(smtpAttemptPlan({ host: 'smtp.gmail.com', port: 587, secure: false }), [
+    { port: 587, secure: false },
+    { port: 465, secure: true },
+  ]);
+  assert.deepEqual(smtpAttemptPlan({ host: 'mail.example.edu', port: 587, secure: false }), [
+    { port: 587, secure: false },
+  ]);
+});
+
+test('network failures are retryable, authentication failures are not', () => {
+  assert.equal(isNetworkSmtpError({ code: 'ETIMEDOUT' }), true);
+  assert.equal(isNetworkSmtpError({ code: 'ECONNECTION' }), true);
+  assert.equal(isNetworkSmtpError({ message: 'Connection timeout' }), true);
+  assert.equal(isNetworkSmtpError({ code: 'EAUTH', message: 'Invalid login' }), false);
+});
+
+async function withEnv(vars: Record<string, string>, fn: () => Promise<void>) {
+  const saved: Record<string, string | undefined> = {};
+  for (const k of Object.keys(vars)) {
+    saved[k] = process.env[k];
+    process.env[k] = vars[k];
+  }
+  try {
+    await fn();
+  } finally {
+    for (const k of Object.keys(vars)) {
+      if (saved[k] === undefined) delete process.env[k];
+      else process.env[k] = saved[k];
+    }
+  }
+}
+
+test('unreachable SMTP fails fast with the real error code, not a generic timeout', async () => {
+  // Grab a free port, then close it, so the connection is refused.
+  const port = await new Promise<number>((resolve) => {
+    const srv = createServer().listen(0, '127.0.0.1', () => {
+      const p = (srv.address() as { port: number }).port;
+      srv.close(() => resolve(p));
+    });
+  });
+  await withEnv(
+    {
+      SMTP_HOST: '127.0.0.1',
+      SMTP_PORT: String(port),
+      SMTP_SECURE: 'false',
+      SMTP_USER: 'sender@example.com',
+      SMTP_PASS: 'not-a-real-password',
+      MAIL_FROM: 'sender@example.com',
+    },
+    async () => {
+      const started = Date.now();
+      const res = await sendSharedMailerMessage({
+        to: 'handler@example.com',
+        subject: 'test',
+        html: '<p>x</p>',
+        text: 'x',
+      });
+      assert.equal(res.ok, false);
+      assert.match(res.error || '', new RegExp(`port ${port}`));
+      assert.match(res.error || '', /ECONNREFUSED/);
+      assert.equal(res.authError, undefined);
+      assert.ok(Date.now() - started < 10_000, 'should fail fast, not wait for a timeout');
+    }
+  );
+});
