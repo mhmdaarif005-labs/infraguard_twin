@@ -1286,6 +1286,9 @@ export interface IngestInput {
   AX?: number;
   AY?: number;
   AZ?: number;
+  LOAD?: number;
+  DISP?: number;
+  TILT?: number;
   ALARM?: string;
   useAi?: boolean;
     gmailAccessToken?: string | null;
@@ -1330,6 +1333,9 @@ export async function runIngestionPipeline(input: IngestInput): Promise<{
     'SEN-04': input.AX,
     'SEN-05': input.AY,
     'SEN-06': input.AZ,
+    'SEN-07': input.LOAD,
+    'SEN-08': input.DISP,
+    'SEN-09': input.TILT,
   };
   for (const [sensorId, val] of Object.entries(directMap)) {
     if (typeof val === 'number' && Number.isFinite(val)) {
