@@ -67,6 +67,9 @@ function createTransport(config: SharedMailerConfig): Transporter {
     maxConnections: 1,
     maxMessages: 50,
     tls: { rejectUnauthorized: true },
+    connectionTimeout: 15_000,
+    greetingTimeout: 15_000,
+    socketTimeout: 30_000,
     logger: false,
     debug: false,
   } as any);
@@ -115,6 +118,54 @@ export interface MailerSendResult {
   authError?: boolean;
 }
 
+// Gmail accepts SMTP on 465 (implicit TLS) and 587 (STARTTLS). When one port is
+// unreachable from the host (a common cause of "Connection timeout" on cloud
+// hosts), try the other. Authentication failures never trigger a retry.
+export function smtpAttemptPlan(
+  config: Pick<SharedMailerConfig, 'host' | 'port' | 'secure'>
+): Array<{ port: number; secure: boolean }> {
+  const primary = { port: config.port, secure: config.secure };
+  if (!config.host.includes('smtp.gmail.com')) return [primary];
+  if (config.port === 465) return [primary, { port: 587, secure: false }];
+  if (config.port === 587) return [primary, { port: 465, secure: true }];
+  return [primary];
+}
+
+const NETWORK_SMTP_CODES = new Set([
+  'ETIMEDOUT',
+  'ECONNECTION',
+  'ESOCKET',
+  'ECONNREFUSED',
+  'ECONNRESET',
+  'EHOSTUNREACH',
+  'ENETUNREACH',
+  'ENOTFOUND',
+  'EAI_AGAIN',
+]);
+
+export function isNetworkSmtpError(err: any): boolean {
+  if (NETWORK_SMTP_CODES.has(String(err?.code || ''))) return true;
+  return /timed? ?out|connection (closed|refused|reset)/i.test(String(err?.message || ''));
+}
+
+function isSmtpAuthError(err: any): boolean {
+  const responseCode = Number(err?.responseCode || err?.statusCode || 0);
+  const code = String(err?.code || '');
+  return (
+    responseCode === 535 ||
+    responseCode === 534 ||
+    code === 'EAUTH' ||
+    code === 'EHOSTUNREACH_AUTH' ||
+    /invalid (username|password|credential)/i.test(String(err?.message || ''))
+  );
+}
+
+function describeSmtpAttempt(port: number, err: any): string {
+  const code = String(err?.code || err?.responseCode || 'SMTP_ERROR');
+  const message = String(err?.message || 'SMTP delivery failed').replace(/\s+/g, ' ').slice(0, 120);
+  return `port ${port} ${code}: ${message}`;
+}
+
 export async function sendSharedMailerMessage(
   options: SharedMailerSendOptions
 ): Promise<MailerSendResult> {
@@ -150,56 +201,66 @@ export async function sendSharedMailerMessage(
     return { ok: false, transport: 'smtp', error: attachmentCheck.error };
   }
 
-  const transporter = createTransport(config);
-  try {
-    const info = await transporter.sendMail({
-      attachments: attachmentCheck.items.map((a) => ({
-        filename: a.filename,
-        contentType: a.contentType,
-        content: a.content,
-      })),
-      from: `"${sanitizeHeaderValue(config.fromName)}" <${config.from}>`,
-      to: safeTo,
-      subject: safeSubject,
-      text: options.text,
-      html: options.html,
-      replyTo: sanitizeHeaderValue(options.replyTo || config.replyTo),
-      headers: {
-        'X-Infraguard-Service': SERVICE_NAME,
-        'X-Infraguard-Transport': 'smtp',
-      },
-    });
+  const mailOptions = {
+    attachments: attachmentCheck.items.map((a) => ({
+      filename: a.filename,
+      contentType: a.contentType,
+      content: a.content,
+    })),
+    from: `"${sanitizeHeaderValue(config.fromName)}" <${config.from}>`,
+    to: safeTo,
+    subject: safeSubject,
+    text: options.text,
+    html: options.html,
+    replyTo: sanitizeHeaderValue(options.replyTo || config.replyTo),
+    headers: {
+      'X-Infraguard-Service': SERVICE_NAME,
+      'X-Infraguard-Transport': 'smtp',
+    },
+  };
 
-    return {
-      ok: true,
-      transport: 'smtp',
-      messageId: String(info.messageId || ''),
-    };
-  } catch (err: any) {
-    const responseCode = Number(err?.responseCode || err?.statusCode || 0);
-    const code = String(err?.code || '');
-    const authError =
-      responseCode === 535 ||
-      responseCode === 534 ||
-      code === 'EAUTH' ||
-      code === 'EHOSTUNREACH_AUTH' ||
-      /invalid (username|password|credential)/i.test(String(err?.message || ''));
-
-    return {
-      ok: false,
-      transport: 'smtp',
-      error: authError
-        ? 'SMTP authentication failed. Check SMTP_USER and SMTP_PASS (use a Google App Password, not your normal password).'
-        : String(err?.message || 'SMTP delivery failed').slice(0, 500),
-      authError,
-    };
-  } finally {
+  const failures: string[] = [];
+  for (const attempt of smtpAttemptPlan(config)) {
+    const transporter = createTransport({ ...config, port: attempt.port, secure: attempt.secure });
     try {
-      await transporter.close();
-    } catch {
-      // Closing a short-lived transport is best-effort.
+      const info = await transporter.sendMail(mailOptions);
+      return {
+        ok: true,
+        transport: 'smtp',
+        messageId: String(info.messageId || ''),
+      };
+    } catch (err: any) {
+      if (isSmtpAuthError(err)) {
+        return {
+          ok: false,
+          transport: 'smtp',
+          error:
+            'SMTP authentication failed. Check SMTP_USER and SMTP_PASS (use a Google App Password, not your normal password).',
+          authError: true,
+        };
+      }
+      failures.push(describeSmtpAttempt(attempt.port, err));
+      if (!isNetworkSmtpError(err)) {
+        return {
+          ok: false,
+          transport: 'smtp',
+          error: failures.join(' | ').slice(0, 500),
+        };
+      }
+    } finally {
+      try {
+        await transporter.close();
+      } catch {
+        // Closing a short-lived transport is best-effort.
+      }
     }
   }
+
+  return {
+    ok: false,
+    transport: 'smtp',
+    error: `Could not reach ${config.host} (${failures.join(' | ')}). Outbound SMTP may be blocked or unstable from this server.`.slice(0, 500),
+  };
 }
 
 export function isDemoSendEnabled(): boolean {
