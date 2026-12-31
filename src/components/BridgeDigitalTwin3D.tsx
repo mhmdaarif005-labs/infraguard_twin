@@ -135,14 +135,14 @@ const CAMERA_PRESETS: Record<string, { label: string; pos: [number, number, numb
 	base: {
 		label: "Base Station",
 		pos: [
-			16.5,
-			13,
-			29
+			28,
+			9,
+			-1
 		],
 		target: [
-			9.5,
-			3,
-			-3.5
+			21.5,
+			0.5,
+			-8.5
 		]
 	},
 	front: {
