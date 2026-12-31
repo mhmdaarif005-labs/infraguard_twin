@@ -1,5 +1,5 @@
 import nodemailer, { type Transporter } from 'nodemailer';
-import { buildMultipartRaw, validateAttachments, type MailAttachment } from './attachments.ts';
+import { validateAttachments, type MailAttachment } from './attachments.ts';
 
 const SERVICE_NAME = 'InfraGuard-Hermes-Bridge-Dispatcher';
 
@@ -17,7 +17,7 @@ export interface SharedMailerConfig {
 }
 
 export interface MailerStatus {
-  transport: 'smtp' | 'gmail-api' | 'unset';
+  transport: 'smtp' | 'unset';
   from: string | null;
   fromName: string | null;
   host: string | null;
@@ -76,7 +76,7 @@ function createTransport(config: SharedMailerConfig): Transporter {
 }
 
 export function isSharedMailerConfigured(): boolean {
-  return readSharedMailerConfig() !== null || readGmailApiConfig() !== null;
+  return readSharedMailerConfig() !== null;
 }
 
 // Transient network failures (a dropped or stalled connection) are retried with a
@@ -84,144 +84,7 @@ export function isSharedMailerConfigured(): boolean {
 const NETWORK_RETRY_DELAYS_MS = [2000, 5000];
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
-async function withNetworkRetry<T>(fn: () => Promise<T>): Promise<T> {
-  let lastErr: unknown;
-  for (let i = 0; i <= NETWORK_RETRY_DELAYS_MS.length; i++) {
-    try {
-      return await fn();
-    } catch (err) {
-      lastErr = err;
-      if (i < NETWORK_RETRY_DELAYS_MS.length) await sleep(NETWORK_RETRY_DELAYS_MS[i]);
-    }
-  }
-  throw lastErr;
-}
-
-// ---- Gmail API over HTTPS (port 443) ----
-// Used when GMAIL_CLIENT_ID, GMAIL_CLIENT_SECRET and GMAIL_REFRESH_TOKEN are set.
-// Works from hosts that block outbound SMTP. The sender is the account that
-// authorised the refresh token (MAIL_FROM or SMTP_USER, which must match it).
-const GMAIL_TOKEN_URL = process.env.GMAIL_TOKEN_URL || 'https://oauth2.googleapis.com/token';
-const GMAIL_SEND_URL = process.env.GMAIL_SEND_URL || 'https://gmail.googleapis.com/gmail/v1/users/me/messages/send';
-
-interface GmailApiConfig {
-  clientId: string;
-  clientSecret: string;
-  refreshToken: string;
-  sender: string;
-}
-
-function readGmailApiConfig(): GmailApiConfig | null {
-  const clientId = (process.env.GMAIL_CLIENT_ID || '').trim();
-  const clientSecret = (process.env.GMAIL_CLIENT_SECRET || '').trim();
-  const refreshToken = (process.env.GMAIL_REFRESH_TOKEN || '').trim();
-  const sender = (process.env.MAIL_FROM || process.env.SMTP_USER || '').trim();
-  if (!clientId || !clientSecret || !refreshToken || !EMAIL_RE.test(sender)) return null;
-  return { clientId, clientSecret, refreshToken, sender };
-}
-
-let cachedGmailToken: { value: string; expiresAt: number } | null = null;
-
-async function getGmailAccessToken(
-  cfg: GmailApiConfig
-): Promise<{ ok: true; token: string } | { ok: false; error: string; authError: boolean }> {
-  if (cachedGmailToken && cachedGmailToken.expiresAt - Date.now() > 60_000) {
-    return { ok: true, token: cachedGmailToken.value };
-  }
-  const body = new URLSearchParams({
-    client_id: cfg.clientId,
-    client_secret: cfg.clientSecret,
-    refresh_token: cfg.refreshToken,
-    grant_type: 'refresh_token',
-  });
-  let res: Response;
-  try {
-    res = await withNetworkRetry(() =>
-      fetch(GMAIL_TOKEN_URL, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        body,
-        signal: AbortSignal.timeout(15_000),
-      })
-    );
-  } catch (err: any) {
-    return { ok: false, error: `Could not reach Google token service: ${String(err?.message || err).slice(0, 160)}`, authError: false };
-  }
-  const json: any = await res.json().catch(() => ({}));
-  if (!res.ok || !json.access_token) {
-    const reason = String(json.error || `HTTP ${res.status}`);
-    const authError = reason === 'invalid_grant' || reason === 'unauthorized_client' || res.status === 401;
-    return {
-      ok: false,
-      error: `Gmail token refresh failed (${reason}). ${authError ? 'Generate a new GMAIL_REFRESH_TOKEN.' : ''}`.trim(),
-      authError,
-    };
-  }
-  cachedGmailToken = {
-    value: String(json.access_token),
-    expiresAt: Date.now() + Number(json.expires_in || 3600) * 1000,
-  };
-  return { ok: true, token: cachedGmailToken.value };
-}
-
-async function sendViaGmailApi(
-  cfg: GmailApiConfig,
-  to: string,
-  subject: string,
-  html: string,
-  text: string,
-  attachments: MailAttachment[],
-  replyTo: string
-): Promise<MailerSendResult> {
-  const token = await getGmailAccessToken(cfg);
-  if (!token.ok) {
-    return { ok: false, transport: 'smtp', error: token.error, authError: token.authError };
-  }
-  const encodedSubject = `=?UTF-8?B?${Buffer.from(subject, 'utf-8').toString('base64')}?=`;
-  const mime = buildMultipartRaw({ to, encodedSubject, textBody: text, htmlBody: html, attachments });
-  // Gmail sends as the authorised account; Reply-To is honoured.
-  const withReplyTo = mime.replace('To: ', `Reply-To: ${replyTo}\r\nTo: `);
-  const raw = Buffer.from(withReplyTo)
-    .toString('base64')
-    .replace(/\+/g, '-')
-    .replace(/\//g, '_')
-    .replace(/=+$/, '');
-  try {
-    const res = await withNetworkRetry(() =>
-      fetch(GMAIL_SEND_URL, {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${token.token}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ raw }),
-        signal: AbortSignal.timeout(30_000),
-      })
-    );
-    const json: any = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      return {
-        ok: false,
-        transport: 'smtp',
-        error: `Gmail API send failed (HTTP ${res.status}): ${String(json?.error?.message || 'unknown error').slice(0, 200)}`,
-        authError: res.status === 401 || res.status === 403,
-      };
-    }
-    return { ok: true, transport: 'smtp', messageId: String(json.id || '') };
-  } catch (err: any) {
-    return { ok: false, transport: 'smtp', error: `Could not reach Gmail API: ${String(err?.message || err).slice(0, 160)}` };
-  }
-}
-
 export function getMailerStatus(): MailerStatus {
-  const gmailApi = readGmailApiConfig();
-  if (gmailApi) {
-    return {
-      transport: 'gmail-api',
-      from: gmailApi.sender,
-      fromName: null,
-      host: 'gmail.googleapis.com',
-      port: 443,
-      secure: true,
-    };
-  }
   const config = readSharedMailerConfig();
   if (!config) {
     return {
@@ -311,9 +174,8 @@ function describeSmtpAttempt(port: number, err: any): string {
 export async function sendSharedMailerMessage(
   options: SharedMailerSendOptions
 ): Promise<MailerSendResult> {
-  const gmailApi = readGmailApiConfig();
   const config = readSharedMailerConfig();
-  if (!gmailApi && !config) {
+  if (!config) {
     return {
       ok: false,
       transport: 'smtp',
@@ -344,24 +206,6 @@ export async function sendSharedMailerMessage(
     return { ok: false, transport: 'smtp', error: attachmentCheck.error };
   }
 
-  if (gmailApi) {
-    return sendViaGmailApi(
-      gmailApi,
-      safeTo,
-      safeSubject,
-      options.html,
-      options.text,
-      attachmentCheck.items,
-      sanitizeHeaderValue(options.replyTo || config?.replyTo || gmailApi.sender)
-    );
-  }
-  if (!config) {
-    return {
-      ok: false,
-      transport: 'smtp',
-      error: 'Shared SMTP mailer is not configured. Set SMTP_HOST, SMTP_PORT, SMTP_USER and SMTP_PASS.',
-    };
-  }
 
   const mailOptions = {
     attachments: attachmentCheck.items.map((a) => ({
