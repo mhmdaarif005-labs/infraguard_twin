@@ -1,4 +1,5 @@
 import nodemailer, { type Transporter } from 'nodemailer';
+import { validateAttachments, type MailAttachment } from './attachments.ts';
 
 const SERVICE_NAME = 'InfraGuard-Hermes-Bridge-Dispatcher';
 
@@ -103,6 +104,7 @@ export interface SharedMailerSendOptions {
   html: string;
   text: string;
   replyTo?: string;
+  attachments?: MailAttachment[];
 }
 
 export interface MailerSendResult {
@@ -143,9 +145,19 @@ export async function sendSharedMailerMessage(
     };
   }
 
+  const attachmentCheck = validateAttachments(options.attachments || []);
+  if (!attachmentCheck.ok) {
+    return { ok: false, transport: 'smtp', error: attachmentCheck.error };
+  }
+
   const transporter = createTransport(config);
   try {
     const info = await transporter.sendMail({
+      attachments: attachmentCheck.items.map((a) => ({
+        filename: a.filename,
+        contentType: a.contentType,
+        content: a.content,
+      })),
       from: `"${sanitizeHeaderValue(config.fromName)}" <${config.from}>`,
       to: safeTo,
       subject: safeSubject,

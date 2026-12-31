@@ -125,6 +125,10 @@ export const OverviewAndTwinView: React.FC<OverviewAndTwinViewProps> = ({
     darkMode,
     mqttConnected = false,
     onOpenMeshTab,
+    meshSnapshot,
+    onMeshSetBaseStation,
+    onMeshSetSubMaster,
+    onMeshSendTestPacket,
   }) => {
   const {
     weather,
@@ -738,6 +742,11 @@ export const OverviewAndTwinView: React.FC<OverviewAndTwinViewProps> = ({
               onChangePlaybackSpeed={onChangePlaybackSpeed}
               darkMode={darkMode}
               compact={mode === 'overview'}
+              meshSnapshot={meshSnapshot ?? null}
+              onMeshSetBaseStation={onMeshSetBaseStation ? async (online, cause) => { await onMeshSetBaseStation(online, cause); } : undefined}
+              onMeshSetSubMaster={onMeshSetSubMaster ? async (nodeId) => { await onMeshSetSubMaster(nodeId); } : undefined}
+              onMeshSendTestPacket={onMeshSendTestPacket ? async () => { await onMeshSendTestPacket(); } : undefined}
+              onOpenMeshTab={onOpenMeshTab}
             />
           </ErrorBoundary>
 

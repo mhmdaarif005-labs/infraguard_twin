@@ -19,6 +19,7 @@ import { readFileSync, existsSync } from 'fs';
 import { fileURLToPath } from 'url';
 import { broadcastSse } from '../pipeline.ts';
 import * as mesh from '../platform/mesh.ts';
+import { sendTestMeshPacket } from '../meshNetwork.ts';
 import { getFlag, setFlag } from '../platform/store.ts';
 import { db } from '../db.ts';
 
@@ -298,6 +299,16 @@ async function tick(): Promise<void> {
   tickCount += 1;
   try {
     beaconNodes();
+    // Feed the registry the UI reads (bootstrap `mesh`): one simulated packet every
+    // ~4 s, rotating through the nine sensors, so packet flow keeps animating live.
+    if (tickCount % 16 === 0) {
+      try {
+        const idx = (tickCount / 16) % 9;
+        sendTestMeshPacket(BRIDGE_ID, { sensorId: `SEN-0${idx + 1}` });
+      } catch (e) {
+        console.warn('[twin] mesh packet skipped:', (e as Error).message);
+      }
+    }
     ensureQueue();
     const row = queue.shift()!;
     ring.push(row);
