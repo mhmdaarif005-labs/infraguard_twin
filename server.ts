@@ -208,6 +208,9 @@ function createRateLimiter(maxPerWindow: number, windowMs = 60_000) {
 
 let cachedAppPromise: Promise<express.Express> | null = null;
 
+import { createShadowAdapters } from './server/shadowAdapters.ts';
+import { createShadowSync, SHADOW_TABLES } from './server/shadowSync.ts';
+
 export function createApp(): Promise<express.Express> {
   if (!cachedAppPromise) {
     cachedAppPromise = buildExpressApp();
@@ -216,6 +219,21 @@ export function createApp(): Promise<express.Express> {
 }
 
 async function buildExpressApp(): Promise<express.Express> {
+  let shadowSync: ReturnType<typeof createShadowSync> | null = null;
+
+  if (process.env.NEON_SHADOW_WRITE === 'true' && isDurableDatabaseConfigured()) {
+    try {
+      shadowSync = createShadowSync(createShadowAdapters(SHADOW_TABLES), SHADOW_TABLES, {
+        logger: (message) => console.log('[shadow] ' + message),
+      });
+      void shadowSync.fullSync().catch(() => {});
+      setInterval(() => { void shadowSync?.tick().catch(() => {}); }, 30_000).unref?.();
+      console.log('[shadow] shadow writes enabled');
+    } catch (err) {
+      console.warn('[shadow] disabled:', err instanceof Error ? err.message : err);
+    }
+  }
+
   const app = express();
   const durableState = await hydrateFromDurable();
   if (durableState.configured) {
@@ -1175,6 +1193,10 @@ async function buildExpressApp(): Promise<express.Express> {
           audit_tail: listAuditLogs(5),
           uptime_seconds: Math.round(process.uptime()),
         });
+      });
+
+      app.get('/api/admin/shadow/status', requireAdmin, (_req: Request, res: Response) => {
+        res.json({ enabled: Boolean(shadowSync), status: shadowSync?.getStatus() ?? null });
       });
 
       app.get('/api/admin/mesh', requireAdmin, (_req: Request, res: Response) => {
