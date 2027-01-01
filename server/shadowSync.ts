@@ -101,7 +101,7 @@ export function createShadowSync(
 ): {
   tick: () => Promise<ShadowSyncStatus>;
   fullSync: () => Promise<ShadowSyncStatus>;
-  status: () => ShadowSyncStatus;
+  getStatus: () => ShadowSyncStatus;
 } {
   const batchSize = Math.max(1, options.batchSize ?? 500);
   const log = options.logger ?? (() => {});

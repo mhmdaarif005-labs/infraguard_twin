@@ -94,7 +94,7 @@ export function startMlService(): Promise<boolean> {
           console.warn(`[ml] window inference service exited code=${code} signal=${signal}`);
         });
 
-    mlReady = await waitForHealth(20_000);
+    mlReady = await waitForHealth(Number(process.env.ML_READY_TIMEOUT_MS || 120_000));
     if (mlReady) {
       console.log(`[ml] window inference service ready on 127.0.0.1:${PORT}`);
     } else {

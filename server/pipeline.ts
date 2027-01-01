@@ -1513,22 +1513,20 @@ export async function runIngestionPipeline(input: IngestInput): Promise<{
 
     producedAlerts.push(alertRecord);
 
-    const logs = input.skipNotificationDispatch
-          ? []
-          : await dispatchAlertNotifications(alertRecord, {
-              gmailAccessToken: input.gmailAccessToken,
-              reqOrigin: input.reqOrigin,
-            });
-        producedNotifications.push(...logs);
+    // Send notifications in the background. Awaiting them here held the sensor's
+    // HTTP request open for minutes while SMTP retried. Failures are logged and
+    // retried by the sweep, and every attempt is recorded in notification_logs.
+    if (!input.skipNotificationDispatch) {
+      void dispatchAlertNotifications(alertRecord, {
+        gmailAccessToken: input.gmailAccessToken,
+        reqOrigin: input.reqOrigin,
+      }).catch((err) => console.warn('[notify] background dispatch failed:', (err as Error).message));
+    }
 
     stages.push({
       stage: '5. Persist & Deliver',
-      status: producedNotifications.some((l) => l.status === 'SENT')
-        ? 'SENT'
-        : producedNotifications.some((l) => l.status === 'QUEUED')
-        ? 'QUEUED'
-        : 'DRY_RUN',
-      detail: `Created ${alertRecord.alert_id} · Dispatched ${logs.length} notifications`,
+      status: input.skipNotificationDispatch ? 'DRY_RUN' : 'QUEUED',
+      detail: `Created ${alertRecord.alert_id} · Notifications dispatched in background`,
       timestamp: nowIso,
     });
   }
@@ -1615,6 +1613,20 @@ export async function runEscalationAndRetrySweep(): Promise<{
       updateNotificationLogStatus(
         q.delivery_id,
         res.simulated ? 'DRY_RUN' : res.ok ? 'SENT' : q.attempts + 1 >= 4 ? 'FAILED' : 'QUEUED',
+        q.attempts + 1,
+        res.error || null
+      );
+      retriedCount++;
+    } else if (q.channel === 'EMAIL') {
+      const res = await sendSharedMailerMessage({
+        to: q.recipient,
+        subject: `[InfraGuard] Alert ${q.alert_id ?? ''}`.trim(),
+        text: q.payload_preview,
+        html: `<pre style="font-family:monospace;white-space:pre-wrap">${escapeHtml(q.payload_preview)}</pre>`,
+      });
+      updateNotificationLogStatus(
+        q.delivery_id,
+        res.ok ? 'SENT' : q.attempts + 1 >= 4 ? 'FAILED' : 'QUEUED',
         q.attempts + 1,
         res.error || null
       );
