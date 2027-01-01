@@ -241,6 +241,7 @@ async function buildExpressApp(): Promise<express.Express> {
   const durableState = await hydrateFromDurable();
   if (durableState.configured) {
     console.log(`[durable-db] configured=${durableState.configured} restored=${durableState.restored} rows=${durableState.row_count}`);
+    console.log('[startup] feature flags after restore:', getFlag('twin_simulated_network'), getFlag('multi_node_failover'));
   }
       initMeshSchema();
       initMeshForAllBridges();
