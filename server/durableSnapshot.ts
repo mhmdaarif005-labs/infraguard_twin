@@ -1,3 +1,5 @@
+import { restoreSnapshotPayload as restoreRows } from './restoreTable.ts';
+
 import { createHash } from 'node:crypto';
 import { Pool } from 'pg';
 import { db } from './db.ts';
@@ -87,22 +89,16 @@ export async function hydrateFromDurable(): Promise<{ configured: boolean; resto
     }
 
     const localTables = new Set(listTables());
-    const snapshot = row.payload;
-    const restore = db.transaction(() => {
-      for (const [table, rows] of Object.entries(snapshot)) {
-        if (!localTables.has(table) || !Array.isArray(rows) || rows.length === 0) continue;
-        const columns = Object.keys(rows[0] as Record<string, unknown>).filter((column) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(column));
-        if (!columns.length) continue;
-        const quotedColumns = columns.map((column) => `"${column}"`).join(', ');
-        const placeholders = columns.map(() => '?').join(', ');
-        const insert = db.prepare(`INSERT OR REPLACE INTO "${table}" (${quotedColumns}) VALUES (${placeholders})`);
-        for (const item of rows as Record<string, unknown>[]) {
-          insert.run(...columns.map((column) => item[column] ?? null));
+    const restoreResult = restoreRows(db, row.payload, localTables);
+        console.log(`[durable-db] restore complete: restored=${restoreResult.restored.length} failed=${restoreResult.failed.length}`);
+        if (restoreResult.failed.length) {
+          console.error('[durable-db] tables skipped during restore:', restoreResult.failed.map((f: { table: string }) => f.table).join(', '));
         }
-      }
-    });
-    restore();
-    return { configured: true, restored: true, row_count: localRowCount() };
+        return {
+          configured: true,
+          restored: restoreResult.restored.length > 0,
+          row_count: localRowCount(),
+        };
   } catch (error) {
     console.error('[durable-db] hydrate failed:', error instanceof Error ? error.message : error);
     return { configured: true, restored: false, row_count: localRowCount() };

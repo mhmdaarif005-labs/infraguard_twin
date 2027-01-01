@@ -11,6 +11,7 @@ import {
   isValidOutboundWebhookUrl,
   getRetryBackoffMs,
   isQueuedRetryReady,
+  notificationLogStatus,
 } from '../server/pipeline';
 import { isSameOriginRequest } from '../server/notificationAuthGuard';
 import {
@@ -349,4 +350,11 @@ test('mesh failover buffers packets at substitute master, verifies SHA-256, and 
     setBaseStationStatus(bridgeId, true, { actor: 'test', immediateFlush: true });
     clearPendingMeshTimers();
   }
+});
+
+test('notification status maps retryable failures to QUEUED and others to FAILED', () => {
+  assert.equal(notificationLogStatus({ ok: true, transport: 'smtp' }), 'SENT');
+  assert.equal(notificationLogStatus({ ok: false, retryable: true, transport: 'smtp' }), 'QUEUED');
+  assert.equal(notificationLogStatus({ ok: false, retryable: false, transport: 'smtp' }), 'FAILED');
+  assert.equal(notificationLogStatus({ ok: false, transport: 'smtp' }), 'FAILED');
 });

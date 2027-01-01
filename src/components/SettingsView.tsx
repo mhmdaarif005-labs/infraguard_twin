@@ -1103,7 +1103,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
                         <p className="text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
                           Each CRITICAL alarm is assigned to one handler by alert ID, so the total load is split across all three.
-                          SLA escalations follow the same assigned handler. Every handler can acknowledge from the one-click
+                          SLA escalations follow the same assigned handler. The one-click acknowledgment link works without signing in; it is a bearer link, so treat it like a password. Every handler can acknowledge from the one-click
                           signed link in the email.
                         </p>
 
