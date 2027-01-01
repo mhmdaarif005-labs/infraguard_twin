@@ -235,11 +235,13 @@ async function buildExpressApp(): Promise<express.Express> {
   }
 
   const app = express();
+  // Create the platform tables (users gains the role column) BEFORE restoring
+  // saved state, otherwise the restore fails and the database starts empty.
+  ensurePlatformSchema();
   const durableState = await hydrateFromDurable();
   if (durableState.configured) {
     console.log(`[durable-db] configured=${durableState.configured} restored=${durableState.restored} rows=${durableState.row_count}`);
   }
-  ensurePlatformSchema();
       initMeshSchema();
       initMeshForAllBridges();
       initTwinSchema();

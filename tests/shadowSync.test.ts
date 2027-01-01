@@ -39,13 +39,13 @@ function fakeBackend(): FakeBackend {
       return stored;
     },
     adapters: {
-      readRows: async (table, afterRowid, limit) =>
+      readRows: async (table: string, afterRowid: number, limit: number) =>
         source
           .get(table)!
           .filter((row) => row.rowid > afterRowid)
           .sort((a, b) => a.rowid - b.rowid)
           .slice(0, limit),
-      upsertRows: async (table, rows) => {
+      upsertRows: async (table: string, rows: Record<string, unknown>[]) => {
         const def = SHADOW_TABLES.find((t) => t.name === table);
         if (!def) throw new Error(`unknown table ${table}`);
         upserts.set(table, (upserts.get(table) ?? 0) + rows.length);
@@ -115,7 +115,7 @@ test('a target failure is isolated and recovers on the next tick', async () => {
   const sync = createShadowSync(
     {
       readRows: backend.adapters.readRows,
-      upsertRows: async (table, rows) => {
+      upsertRows: async (table: string, rows: Record<string, unknown>[]) => {
         if (failNext) {
           failNext = false;
           throw new Error('temporary Neon outage');
