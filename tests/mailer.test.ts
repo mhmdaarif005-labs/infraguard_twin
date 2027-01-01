@@ -77,3 +77,22 @@ test('unreachable SMTP fails fast with the real error code, not a generic timeou
     }
   );
 });
+
+test('Gmail defaults to port 587 with STARTTLS (same method as WindSense)', async () => {
+  const { getMailerStatus } = await import('../server/mailer.ts');
+  const saved = { ...process.env };
+  try {
+    delete process.env.SMTP_PORT;
+    delete process.env.SMTP_SECURE;
+    process.env.SMTP_HOST = 'smtp.gmail.com';
+    process.env.SMTP_USER = 'sender@gmail.com';
+    process.env.SMTP_PASS = 'app-password-placeholder';
+    const status = getMailerStatus();
+    assert.equal(status.transport, 'smtp');
+    assert.equal(status.host, 'smtp.gmail.com');
+    assert.equal(status.port, 587);
+    assert.equal(status.secure, false);
+  } finally {
+    process.env = saved;
+  }
+});
