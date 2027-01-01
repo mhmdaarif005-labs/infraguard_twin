@@ -73,6 +73,7 @@ test('unreachable SMTP fails fast with the real error code, not a generic timeou
       assert.match(res.error || '', new RegExp(`port ${port}`));
       assert.match(res.error || '', /ECONNREFUSED/);
       assert.equal(res.authError, undefined);
+  assert.equal(res.retryable, true, 'network failure should be retryable');
       assert.ok(Date.now() - started < 25_000, "should fail fast with retries, not wait for a connection timeout");
     }
   );
@@ -95,4 +96,15 @@ test('Gmail defaults to port 587 with STARTTLS (same method as WindSense)', asyn
   } finally {
     process.env = saved;
   }
+});
+
+test('validation failures are not retryable', async () => {
+  await withEnv(
+    { SMTP_HOST: 'smtp.gmail.com', SMTP_PORT: '587', SMTP_USER: 'sender@example.com', SMTP_PASS: 'not-a-real-password', MAIL_FROM: 'sender@example.com' },
+    async () => {
+      const res = await sendSharedMailerMessage({ to: 'not-an-email', subject: 'test', html: '<p>x</p>', text: 'x' });
+      assert.equal(res.ok, false);
+      assert.equal(res.retryable, false);
+    }
+  );
 });

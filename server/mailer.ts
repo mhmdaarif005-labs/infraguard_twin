@@ -122,6 +122,8 @@ export interface MailerSendResult {
   messageId?: string;
   error?: string;
   authError?: boolean;
+  /** True when every attempt failed with a transient network error (safe to retry). */
+  retryable?: boolean;
 }
 
 // Gmail accepts SMTP on 465 (implicit TLS) and 587 (STARTTLS). When one port is
@@ -189,6 +191,7 @@ export async function sendSharedMailerMessage(
     return {
       ok: false,
       transport: 'smtp',
+      retryable: false,
       error: `Invalid recipient email address: ${safeTo || '(empty)'}`,
     };
   }
@@ -240,22 +243,24 @@ export async function sendSharedMailerMessage(
         };
       } catch (err: any) {
         if (isSmtpAuthError(err)) {
-          return {
-            ok: false,
-            transport: 'smtp',
-            error:
-              'SMTP authentication failed. Check SMTP_USER and SMTP_PASS (use a Google App Password, not your normal password).',
-            authError: true,
-          };
-        }
-        failures.push(describeSmtpAttempt(attempt.port, err));
-        if (!isNetworkSmtpError(err)) {
-          return {
-            ok: false,
-            transport: 'smtp',
-            error: failures.join(' | ').slice(0, 500),
-          };
-        }
+                  return {
+                    ok: false,
+                    transport: 'smtp',
+                    retryable: false,
+                    error:
+                      'SMTP authentication failed. Check SMTP_USER and SMTP_PASS (use a Google App Password, not your normal password).',
+                    authError: true,
+                  };
+                }
+                failures.push(describeSmtpAttempt(attempt.port, err));
+                if (!isNetworkSmtpError(err)) {
+                  return {
+                    ok: false,
+                    transport: 'smtp',
+                    retryable: false,
+                    error: failures.join(' | ').slice(0, 500),
+                  };
+                }
         retryable = true;
       } finally {
         try {
@@ -271,10 +276,11 @@ export async function sendSharedMailerMessage(
   }
 
   return {
-    ok: false,
-    transport: 'smtp',
-    error: `Could not reach ${config.host} (${failures.join(' | ')}). Outbound SMTP may be blocked or unstable from this server.`.slice(0, 500),
-  };
+      ok: false,
+      transport: 'smtp',
+      retryable: true,
+      error: `Could not reach ${config.host} (${failures.join(' | ')}). Outbound SMTP may be blocked or unstable from this server.`.slice(0, 500),
+    };
 }
 
 export function isDemoSendEnabled(): boolean {

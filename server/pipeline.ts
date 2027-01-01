@@ -695,6 +695,15 @@ export async function sendWhatsAppWebhook(
   return { ok: true, simulated: true, retryable: false };
 }
 
+export function notificationLogStatus(result: {
+  ok: boolean;
+  retryable?: boolean;
+  transport?: string;
+}): 'SENT' | 'QUEUED' | 'FAILED' {
+  if (result.ok) return 'SENT';
+  return result.retryable === true ? 'QUEUED' : 'FAILED';
+}
+
 export async function dispatchAlertNotifications(
   alert: AlertRecord,
   options?: {
